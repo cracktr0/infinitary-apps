@@ -102,12 +102,18 @@ export default async function setup(project: TestProject): Promise<() => Promise
   const previousAxiProcessDir = process.env[AXI_PROCESS_RUN_DIR];
   const axiProcessDir = join(run.root, "axi-process");
   process.env[AXI_PROCESS_RUN_DIR] = axiProcessDir;
+  // Every core a test boots reads no Tailscale app for its browser door, never
+  // the one on the computer the run is on; a test names its own stand-in
+  // (docs/browser-door.md, "The Tailscale app's certificate").
+  const previousTailscaleApp = process.env.INFINITARY_TAILSCALE_APP_BIN;
+  process.env.INFINITARY_TAILSCALE_APP_BIN ??= "none";
   return async () => {
     delete process.env[OWNED];
     if (previousPolicyDir === undefined) delete process.env.INFINITARY_MANAGED_POLICY_DIR;
     if (previousDnsSd === undefined) delete process.env.INFINITARY_DNS_SD;
     if (previousAxiProcessDir === undefined) delete process.env[AXI_PROCESS_RUN_DIR];
     else process.env[AXI_PROCESS_RUN_DIR] = previousAxiProcessDir;
+    if (previousTailscaleApp === undefined) delete process.env.INFINITARY_TAILSCALE_APP_BIN;
     try {
       // Tests have finished, but Vitest normally closes its browser after
       // global teardown. Its Chromium also holds files outside its profile.
