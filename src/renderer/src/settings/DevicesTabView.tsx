@@ -48,6 +48,7 @@ import { KeepHomeQuestion } from "./TakeOverSection";
 import { TakeoverAddresses } from "./TakeoverAddresses";
 import "./devices.css";
 import { AddedAddresses } from "./AddedAddresses";
+import { BrowsersSection } from "./BrowsersSection";
 import type { DevicesTabViewProps } from "./devicesState";
 import { thisFacts, useOwnComputerNames } from "./ownComputerNames";
 import { SECTION_GAP, SectionLabel, SettingError } from "./settingRows";
@@ -573,6 +574,7 @@ export function DevicesTabView(
         {props.passwording && <PasswordQuestion question={props.passwording} {...props} />}
         {props.leaving && <LeaveQuestion question={props.leaving} {...props} />}
       </div>
+      <BrowsersSection fromAView={fromAView} />
     </div>
   );
 }
