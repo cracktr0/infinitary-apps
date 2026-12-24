@@ -12,7 +12,7 @@ import { HANDOFF_LABELS } from "../../intake-labels.mjs";
 import { readMethodTemplates } from "../draft-check.mjs";
 import { isBotCrewReply } from "../outside.mjs";
 import { loginsToRead, owedItems } from "../owed-items.mjs";
-import { GITHUB_SENDS, postsUntil } from "../sending.mjs";
+import { GITHUB_SENDS, postsUntil, windowOf } from "../sending.mjs";
 import { gitHubReader } from "./github.mjs";
 import { isOwnRun } from "./newest-artifact.mjs";
 
@@ -102,11 +102,11 @@ export function recount(ledger, started, { now, as }) {
 
 /**
  * `since` for owed-items, from `cursor`, the cursor the newest successful run kept: its window
- * start on the same Pacific day, or null on the day's first run, which reads every open item's
+ * start on the same Pacific day, as `windowOf` widens it, or null on the day's first run, which reads every open item's
  * comments as the local day's first round does.
  */
-export function sinceFrom(cursor, now) {
-  return cursor?.day === dayOf(now) ? (cursor.since ?? null) : null;
+export function sinceFrom(cursor, now, sends = GITHUB_SENDS) {
+  return windowOf(cursor?.day === dayOf(now) ? (cursor.since ?? null) : null, sends);
 }
 
 /**

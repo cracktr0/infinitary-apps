@@ -24,7 +24,7 @@ export function githubTakes<T extends Pick<OwedItems, "batches" | "fresh" | "act
   options: { open: SavedItem[]; now: number; batchSize?: number },
 ): T & { handOver: { number: number; actAt: string | null }[] };
 export type Cursor = { day: string; since: string | null; read: Record<string, string> };
-export function sinceFrom(cursor: Cursor | null, now: number): string | null;
+export function sinceFrom(cursor: Cursor | null, now: number, sends?: boolean): string | null;
 export function dropAlreadyRead<T extends { batches: number[][]; acts?: Record<string, string | null> }>(
   listing: T,
   cursor: Cursor | null,
