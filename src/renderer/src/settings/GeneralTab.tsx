@@ -733,6 +733,7 @@ export function GeneralTab() {
         <DictationRow remote={remote} />
         {(!remote || thisMac.homeSettings) && <YourPanelsRow />}
         <KeptFilesRow remote={remote} purges={purges} />
+        <SetAsideRow />
         <SettingRow
           id="purge-task-data"
           title={m.settingsGeneralPurge()}
