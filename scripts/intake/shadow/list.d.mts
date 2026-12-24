@@ -1,5 +1,5 @@
 import type { GitHubReader } from "./github.mjs";
-import type { Saved } from "../owed-items.mjs";
+import type { OwedItems, Saved, SavedItem } from "../owed-items.mjs";
 export const BATCHES_PER_RUN: number;
 export const BATCHES_PER_DAY: number;
 export const DAY_ZONE: string;
@@ -18,6 +18,11 @@ export function recount(
   started: Record<string, number>,
   options: { now: number; as: string },
 ): Ledger;
+export const HANDOVERS_PER_RUN: number;
+export function githubTakes<T extends Pick<OwedItems, "batches" | "fresh" | "acts">>(
+  listing: T,
+  options: { open: SavedItem[]; now: number; batchSize?: number },
+): T & { handOver: { number: number; actAt: string | null }[] };
 export type Cursor = { day: string; since: string | null; read: Record<string, string> };
 export function sinceFrom(cursor: Cursor | null, now: number): string | null;
 export function dropAlreadyRead<T extends { batches: number[][]; acts?: Record<string, string | null> }>(

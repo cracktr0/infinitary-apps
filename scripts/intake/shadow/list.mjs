@@ -1,14 +1,18 @@
 /**
- * The list step of GitHub's intake shadow, with no model (docs/outside-intake.md, "On GitHub, in
- * shadow"): it reads the same metadata "The list" names, decides the owed items with
- * owed-items.mjs, and caps how many batches one run and one day start.
+ * The list step of GitHub's side of intake, with no model (docs/outside-intake.md, "On GitHub"):
+ * it reads the same metadata "The list" names, decides the owed items with owed-items.mjs, and
+ * caps how many batches one run and one day start.
  */
 
 import { existsSync, mkdirSync, readFileSync, appendFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { HANDOFF_LABELS } from "../../intake-labels.mjs";
+import { readMethodTemplates } from "../draft-check.mjs";
+import { isBotCrewReply } from "../outside.mjs";
 import { loginsToRead, owedItems } from "../owed-items.mjs";
+import { GITHUB_SENDS, postsUntil } from "../sending.mjs";
 import { gitHubReader } from "./github.mjs";
 import { isOwnRun } from "./newest-artifact.mjs";
 
@@ -18,6 +22,9 @@ export const BATCHES_PER_RUN = 25;
 export const BATCHES_PER_DAY = 60;
 /** The day the cap counts in, and the day "none today" means, as the six local rounds count it. */
 export const DAY_ZONE = "America/Los_Angeles";
+
+/** Hand-overs that need no agent: a label each, so one run labels no more than a round can read. */
+export const HANDOVERS_PER_RUN = 50;
 
 const PACIFIC_DATE = new Intl.DateTimeFormat("en-CA", { timeZone: DAY_ZONE });
 export const dayOf = (ms) => PACIFIC_DATE.format(new Date(ms));
@@ -116,6 +123,29 @@ export function dropAlreadyRead(listing, cursor, { now, batchSize = 20 }) {
 }
 
 /**
+ * What GitHub's side takes of a listing while it posts: an open issue with no crew reply, no
+ * hand-off label and time left to post. `handOver` names each open issue owed a later reply, which
+ * only the local round gives, so it is labeled with no agent run. Pull requests, closed items and
+ * older issues are the local round's with no word from GitHub.
+ */
+export function githubTakes(listing, { open, now, batchSize = 20 }) {
+  const byNumber = new Map(open.map((item) => [item.number, item]));
+  const fresh = new Set(listing.fresh);
+  const take = [];
+  const handOver = [];
+  for (const number of listing.batches.flat()) {
+    const item = byNumber.get(number);
+    if (!item || item.pull_request) continue;
+    if ((item.labels ?? []).some((label) => HANDOFF_LABELS.includes(typeof label === "string" ? label : label.name))) continue;
+    if (!fresh.has(number)) handOver.push({ number, actAt: listing.acts[number] });
+    else if (now < postsUntil(item.created_at)) take.push(number);
+  }
+  const batches = [];
+  for (let i = 0; i < take.length; i += batchSize) batches.push(take.slice(i, i + batchSize));
+  return { ...listing, batches, handOver: handOver.slice(0, HANDOVERS_PER_RUN) };
+}
+
+/**
  * The cursor this run keeps if every job of it succeeds; the workflow's last job saves it only
  * then. Its window moves to this run's start only when the list read the metadata and left no
  * batch waiting, so a manual start or a capped run leaves the next run the same window. `read`
@@ -145,7 +175,9 @@ export async function readListMetadata(gh, { since, now }) {
     `/{repo}/actions/workflows/check-file-flag.yml/runs?created=${encodeURIComponent(`>=${pushSince}`)}&per_page=100`,
     { key: "workflow_runs" },
   );
-  const saved = { open, closed, comments, pulls, pushes, permissions: {} };
+  const { crewmateLine } = readMethodTemplates();
+  const marked = comments.map((comment) => (isBotCrewReply(comment, crewmateLine) ? { ...comment, crewReply: true } : comment));
+  const saved = { open, closed, comments: marked, pulls, pushes, permissions: {} };
   for (const login of loginsToRead(saved)) {
     const answer = await gh.read(`/{repo}/collaborators/${encodeURIComponent(login)}/permission`);
     saved.permissions[login] = answer.permission ?? "none";
@@ -189,7 +221,9 @@ async function main() {
     listing = { since: "manual", listed: batches.flat().length, noReply: null, batches, skipped: null, acts: {}, alreadyRead: 0 };
   } else {
     const since = sinceFrom(cursor, now);
-    listing = dropAlreadyRead(owedItems({ ...(await readListMetadata(gh, { since, now })), since }), cursor, { now });
+    const saved = await readListMetadata(gh, { since, now });
+    const owed = owedItems({ ...saved, since });
+    listing = dropAlreadyRead(GITHUB_SENDS ? githubTakes(owed, { open: saved.open, now }) : owed, cursor, { now });
   }
   const ledger = recount(readJson(values.ledger), started, { now, as: `${run}/${attempt}` });
   const capped = capBatches(listing.batches, { ledger, now });
@@ -200,7 +234,8 @@ async function main() {
   const next = nextCursor(cursor, { now, listedMetadata: !manual, waiting: capped.waiting, started: capped.start.flat(), acts: listing.acts });
   writeFileSync(join(values.out, "cursor.json"), `${JSON.stringify(next)}\n`);
   const matrix = capped.start.map((batch, i) => ({ index: i + 1, items: batch.join(",") }));
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `batches=${JSON.stringify(matrix)}\n`);
+  const posts = GITHUB_SENDS && (matrix.length > 0 || (listing.handOver ?? []).length > 0);
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `batches=${JSON.stringify(matrix)}\nposts=${posts}\n`);
   const s = listing.skipped;
   console.log(
     `Listed ${listing.listed} since ${listing.since ?? "none today"}, ${listing.alreadyRead} already read at the same act today; starting ${capped.start.length} batches, ${capped.waiting} waiting for a later run (${capped.usedToday} started earlier today of ${BATCHES_PER_DAY}); ${gh.calls} reads.`,
