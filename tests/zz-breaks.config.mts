@@ -30,6 +30,7 @@ export const breaks: Break[] = [
   { name: "average-counts-a-short-burst", file: `${P}overAsk.ts`, from: "export const OVER_CPU_WINDOW_MS = 5 * 60_000;", to: "export const OVER_CPU_WINDOW_MS = 4 * 60_000;", test: notice },
   { name: "warning-ranks-resident", file: `${P}resourcePressure.ts`, from: "most && memoryHeld(most) >= memoryHeld(task)", to: "most && most.residentBytes >= task.residentBytes", test: `${P}resourcePressure.test.ts`, t: "ranks and words" },
   { name: "end-line-always-resident", file: "src/core/axi/loadCommands.ts", from: "const counted = peak.peakFootprint", to: "const counted = false", test: "src/core/axi/channel.test.ts" },
+  { name: "unshown-run-measured", file: `${P}loadLine.ts`, from: "(held) => held.state === \"running\" && shownTheTasks(held, this.options.owners),", to: "(held) => held.state === \"running\",", test: notice, t: "not shown to be" },
   { name: "mac-footprint-unread-peak", file: `${P}macFootprints.ts`, from: "if (!read) return;", to: "return;", test: `${P}loadPeak.integration.test.ts` },
   { name: "mac-footprint-unread-use", file: `${P}macFootprints.ts`, from: "if (!read) return;", to: "return;", test: `${P}processResources.integration.test.ts`, t: "attributes a shell job" },
 ];
