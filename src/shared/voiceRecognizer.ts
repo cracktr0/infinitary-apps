@@ -242,6 +242,7 @@ export function createRecognizerHandler(
           } catch (error) {
             // The real call surfaces a lasting problem to the person; the
             // log keeps this one, which they never see.
+            // i18n-exempt: a voice log line, never shown to a person
             log(`The warm-up pass failed: ${errorText(error)}`);
           }
           warmedUp = true;
