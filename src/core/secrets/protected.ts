@@ -847,11 +847,7 @@ export class ProtectedSecrets implements SecretsBackend {
     return this.firstInPlace.has(request);
   }
 
-  prepareBrokered(
-    input: BrokeredUse,
-    request: string,
-    expires: number,
-  ): Promise<PreparedUse | undefined> {
+  prepareBrokered(input: BrokeredUse, request: string, expires: number): Promise<Prepared> {
     return this.brokered.prepareBrokered(input, request, expires);
   }
 
@@ -967,10 +963,6 @@ export class ProtectedSecrets implements SecretsBackend {
 
   takeBrokerResult(request: string): unknown {
     return this.brokered.takeBrokerResult(request);
-  }
-
-  takeBrokeredGone(request: string): boolean {
-    return this.brokered.takeGone(request);
   }
 
   readPermissions(): ReadPermission[] {
