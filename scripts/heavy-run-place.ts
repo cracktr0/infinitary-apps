@@ -41,8 +41,8 @@ export const LOCAL_RUN_MAX_PROCESSORS = 4;
 export const VITEST_RUN_MAX_PROCESSORS = 2;
 
 /**
- * What `pnpm test` (`scripts/vitest-run.ts`) measured on the 14-core Mac mini, as the line counts it (summed resident
- * memory of the run's processes, INF-15404, INF-16170 and INF-11954): 4.2 to 8.6 GiB for one file on one worker, most
+ * What `pnpm test` (`scripts/vitest-run.ts`) measured on the 14-core Mac mini while the line still counted summed
+ * resident memory there (INF-15404, INF-16170 and INF-11954): 4.2 to 8.6 GiB for one file on one worker, most
  * runs 5.2 to 5.8 GiB and one in ten past 6.3, 6.5 and 7.5 GiB for 7 or 8 files on two, 7.2 to 9.3 GiB for 32 or 33
  * files on two and 7 to 12.6 GiB for 64 to 323 files on two, by which files ran. Browser files measured less on the
  * MacBook Pro: 4.2 GiB for one and 6.2 GiB for 16 on two. Vitest's own process and the esbuild service its projects'
@@ -188,8 +188,8 @@ export function vitestRunNeeds(
 }
 
 /**
- * What `pnpm test:repeats` (`scripts/unit-repeats.ts --run`) measured on the 14-core Mac mini, as the line counts it
- * (summed resident memory of the run's processes, INF-15404): 4.2 to 7.1 GiB for a round of one file on one worker,
+ * What `pnpm test:repeats` (`scripts/unit-repeats.ts --run`) measured on the 14-core Mac mini while the line still
+ * counted summed resident memory there (INF-15404): 4.2 to 7.1 GiB for a round of one file on one worker,
  * 7.5 to 9.8 GiB for 7 to 19 files on two and 9.6 to 15.1 GiB for 30 to 323 files on two, where one selection of 30
  * files measured 9.6 and 14 GiB on two runs. Vitest's own process and the esbuild service its projects' Vite servers
  * share hold 2.5 to 4 GiB before any worker and up to 6.3 GiB in a wide round. A worker holds 0.5 to 2.5 GiB after one
@@ -315,7 +315,7 @@ export function phoneRunNeeds(simulators: number) {
  * `check:changed` asks 2 processors for (measured 1.38 avg processors on the Mac mini).
  * A wrapper declaring 4 waited a median 7.7 minutes in the line for a run of 0.1 minutes.
  * Its memory is one `check:changed` lane's, whose typecheck it is: 15 bare runs in crew sessions on the Mac mini
- * from 16 to 20 December 2026 measured a median 2.5 GiB and at most 3.4 GiB as the line counts it, where 2 GiB
+ * from 16 to 20 December 2026 measured a median 2.5 GiB and at most 3.4 GiB of resident memory, where 2 GiB
  * let the line admit other runs beside it, and the same typecheck after a rebase up to 4 GiB (INF-16200).
  */
 export const TYPECHECK_NEEDS: HeavyRunNeeds = { processors: 2, memoryMib: CHECK_CHANGED_ONE_LANE_MIB };
