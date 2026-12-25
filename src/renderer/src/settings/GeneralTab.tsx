@@ -730,7 +730,7 @@ export function GeneralTab() {
         <PrivateDetailsRow />
         <CrewActionsRow />
         <HooksRow />
-        <DictationRow remote={remote} />
+        {!thisDesktop().inBrowser && <DictationRow remote={remote} />}
         {(!remote || thisMac.homeSettings) && <YourPanelsRow />}
         <KeptFilesRow remote={remote} purges={purges} />
         <SettingRow
