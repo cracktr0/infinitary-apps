@@ -268,7 +268,7 @@ struct PhoneCards<Content: View>: View {
         if let entry = card.panelEntryID, let panels {
             PhonePanelCardPane(entryID: entry, model: panels, shown: shown, visible: visible, row: row)
         } else {
-            PhoneCardPane(card: card, session: session, bodies: card.isPast ? nil : bodies,
+            PhoneCardPlaced(pane: PhoneCardPane(card: card, session: session, bodies: card.isPast ? nil : bodies,
                 desk: desks.desk(card.id, session),
                 onSeen: { session.markSeen(card) },
                 onRead: { newRead.insert(Self.newKey(card)) },
@@ -278,7 +278,7 @@ struct PhoneCards<Content: View>: View {
                 replyLeaves: replyLeaves,
                 row: row,
                 onTask: { messageContext.openTask = $0 }, onDraft: { messageContext.draft = $0 },
-                deckBridge: deckBridge, voice: shown ? voiceHooks : nil)
+                deckBridge: deckBridge, voice: shown ? voiceHooks : nil))
                 .equatable()
         }
     }
