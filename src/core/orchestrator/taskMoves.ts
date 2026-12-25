@@ -15,7 +15,7 @@ import { LOCAL_MACHINE_ID } from "../session/session";
 import type { TaskRecord } from "../storage/taskRecords";
 import { runQueuedTaskAccountSwitch, type SwitchMove, switchTaskAccount } from "./accountSwitch";
 import type { ComputerMoveEligibility } from "./computerMoveEligibility";
-import { ComputerMoves, type ReadMoveOptions } from "./computerMoves";
+import { type AppMoveCheck, ComputerMoves, type ReadMoveOptions } from "./computerMoves";
 import { briefCarriesPictures } from "./crewBrief";
 import type { MoveAsk, MoveTarget, TaskRuntime } from "./crewRuntime";
 import type { CrewmateSpec } from "./crewSession";
@@ -1150,6 +1150,11 @@ export class TaskMoves {
 
   computerName(id: string): string {
     return this.computers.computerName(id);
+  }
+
+  /** Sets the rule each move the app asked itself is read against again before it lands. */
+  checksAppMoves(check: AppMoveCheck): void {
+    this.computers.appMoveCheck = check;
   }
 
   driveComputerMoves(): Promise<void> {
