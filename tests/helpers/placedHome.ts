@@ -686,6 +686,7 @@ export function startPlacedHome(options: {
           reads: outsideReads,
           task: (id) => tasks.get(id),
           tasks: () => tasks.list(),
+          openTasks: () => tasks.liveOrClosedSinceIds(Number.POSITIVE_INFINITY),
           kept: () => composed.kept(),
           legacy: () => composed.legacyCalls(),
           claudeConfigDirs: () => [join(options.userData, "claude")],
