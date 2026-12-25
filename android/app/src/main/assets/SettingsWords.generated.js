@@ -29792,7 +29792,8 @@ ${events}` : prompt;
     hours: object({
       direction: directionChangeTextSchema.optional(),
       workHours: literal(true).optional()
-    }).optional()
+    }).optional(),
+    waited: number().int().nonnegative().optional()
   });
   object({
     watched: literal(true).optional(),
@@ -29810,6 +29811,12 @@ ${events}` : prompt;
     on: string().min(1).nullable(),
     from: string().min(1),
     at: number()
+  });
+  object({
+    asked: number().optional(),
+    demand: loadDemandSchema.optional(),
+    landed: number().optional(),
+    stays: string().min(1).nullable().optional()
   });
   object({
     from: string().min(1),
