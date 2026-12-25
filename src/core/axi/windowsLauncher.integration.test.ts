@@ -23,6 +23,7 @@ const CREW_COMMANDS = [
   "infinitary-load-axi",
   "infinitary-panel-axi",
   "infinitary-secrets-axi",
+  "infinitary-share-axi",
   "infinitary-stops-axi",
   "infinitary-task-axi",
 ] as const;
