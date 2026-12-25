@@ -57,7 +57,7 @@ import { PlacedCloses } from "./placedCloses";
 import { PlacedCopies, type PlacedCopiesOptions, type PlacedCopy } from "./placedCopies";
 import type { PlacedLedger } from "./placedLedger";
 import { PlacedOpens } from "./placedOpens";
-import { deleteOutside, type OutsideReach } from "./placedOutside";
+import { computersCleaningOutputs, deleteOutside, type OutsideReach } from "./placedOutside";
 import type { MoveCheckInput } from "./placedRehearsal";
 import { PlacedRequests } from "./placedRequests";
 import { type PlacedSession, working } from "./placedSession";
@@ -1349,6 +1349,11 @@ export class PlacedSessions implements PlacedWork, CrewMachines {
     files: readonly string[] = [],
   ): Promise<PlacedOutsideVisit> {
     return deleteOutside(this.outsideReach, record, due, files);
+  }
+
+  /** The computers in reach that clean saved outputs with it (`outside-words-in-outputs.md`). */
+  cleaningOutputs(): readonly string[] {
+    return computersCleaningOutputs(this.outsideReach);
   }
 
   /**

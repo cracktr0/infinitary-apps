@@ -700,6 +700,10 @@ export function startPlacedHome(options: {
           },
           placed: (record, due, files) => placed.deleteOutside(record, due, files),
           setAside: homeSetAsideWords(paths.userData, devices, options.pairing(), now),
+          outputs: {
+            computers: () => ["", ...placed.cleaningOutputs()],
+            tasks: () => tasks.list(),
+          },
           runs: { rewrite: () => 0 },
           inbox: { rewrite: (scrub) => inbox.rewritePending(scrub) },
           now,

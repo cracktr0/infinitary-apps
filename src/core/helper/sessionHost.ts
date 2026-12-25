@@ -1,5 +1,3 @@
-import { rm } from "node:fs/promises";
-import { join } from "node:path";
 import {
   isWorkOrderChannel,
   type PlacedEvent,
@@ -14,7 +12,6 @@ import { ANTIGRAVITY_ON_COMPUTERS, checkAntigravitySave } from "../antigravity/p
 import { contractChange, listsChange } from "../connection/contractChanges";
 import { revisionFor } from "../connection/projectFileCompatibility";
 import { HomeLinkStoppedError, HomeRefusalError } from "../devices/homeLink";
-import { ClaudeFiles, conversationFiles, dueAmong, dueRule } from "../integrations";
 import type { JobExit } from "../jobs/jobManager";
 import { crewmateResumeToken } from "../orchestrator/crewSession";
 import {
@@ -26,7 +23,6 @@ import {
   type Told,
 } from "../session/conversationRules";
 import { type ModelSession, type SessionEvent, StoppedBeforeStartError } from "../session/session";
-import { HANDOVER_IN_DIR_NAME } from "../tasks/handoverFiles";
 import { jobEndForHome } from "./jobEndForHome";
 import { heldAccountLeavesOut, LEFT_OUT_HERE } from "./ownAccounts";
 import { keepOrdered } from "./personalCopy";
@@ -35,9 +31,10 @@ import { type Held, heldFrom } from "./sessionHostHeld";
 import { SessionHostOpen } from "./sessionHostOpen";
 import type { SessionHostOptions } from "./sessionHostOptions";
 import { messageOf, SessionHostOutbox } from "./sessionHostOutbox";
+import { SessionHostOutside } from "./sessionHostOutside";
 import { SessionHostSecrets } from "./sessionHostSecrets";
 import { heldStay, type StayHost, stayOf } from "./sessionHostStay";
-import { recordName, rewriteSessionRecords } from "./sessionRecordFiles";
+import { recordName } from "./sessionRecordFiles";
 import { refuseSessionPrompt } from "./sessionRefusals";
 import { UpdateSaves } from "./updateSaves";
 import { type WorkingCopyHost, workingCopyOrder } from "./workingCopyOrders";
@@ -105,6 +102,7 @@ export class SessionHost {
   private readonly home: SessionHostAsks;
   private readonly secrets: SessionHostSecrets;
   private readonly opens: SessionHostOpen;
+  private readonly outside: SessionHostOutside;
   private readonly stayHost: StayHost<Held>;
   private readonly stopHearingOutboxes: () => void;
   /** Every job's end this computer's tasks wait on, and each open Claude client's background tasks. */
@@ -184,6 +182,14 @@ export class SessionHost {
       recordJobs: (held, snapshot) => this.recordJobs(held, snapshot),
       releaseConversation: (held) => this.releaseConversation(held),
       tellWorking: () => this.tellWorking(),
+    });
+    this.outside = new SessionHostOutside(options, {
+      now: this.now,
+      outbox: this.outbox,
+      opens: this.opens,
+      log: (line) => this.log(line),
+      facts: (held) => this.facts(held),
+      releaseConversation: (held) => this.releaseConversation(held),
     });
     // A turn left running by a quit, or a crash, ended then: say so first.
     for (const task of options.tasks.list()) {
@@ -276,15 +282,15 @@ export class SessionHost {
     if (!held || held.removed || held.state.closed) return "refused";
     // A job's end is its own request: it carries no tool's cancellation,
     // so a tool that started the job cannot withdraw the end.
-    return this.home
-      .call(held, "inf:work:job-exit", {
-        callId: `job:${end.jobId}`,
-        exit: jobEndForHome(
-          end,
-          this.options.homeVersion?.() ?? null,
-          this.options.homeChanges?.(),
-        ),
-      })
+    const told = jobEndForHome(
+      end,
+      this.options.homeVersion?.() ?? null,
+      this.options.homeChanges?.(),
+    );
+    return this.outside
+      .whileTelling(held.task, told, (exit) =>
+        this.home.call(held, "inf:work:job-exit", { callId: `job:${end.jobId}`, exit }),
+      )
       .then(
         (): Told => "kept",
         (error: unknown): Told => {
@@ -544,7 +550,7 @@ export class SessionHost {
       case "inf:session:delete-outside": {
         // Nothing is remembered: asked again, it finds nothing left to replace.
         const [asked] = request as WorkOrderRequest<"inf:session:delete-outside">;
-        return this.deleteOutside(held, asked);
+        return this.outside.answer(held, asked);
       }
       default:
         throw new Error(`${channel} is not a request this computer answers.`);
@@ -603,74 +609,6 @@ export class SessionHost {
         };
       }),
     };
-  }
-
-  /**
-   * Replaces the words from outside this conversation holds, once due
-   * (`inf:session:delete-outside`; docs/helper.md, "Words from outside"):
-   * its record and the Claude client's own files for it, only between its
-   * turns and with nothing of its client's own still running. One open here
-   * is let go of first, so no writer holds its files and nothing of them
-   * stays in memory, and opened again from them as the home opened it.
-   * The files from outside it names go from the hand-over folder first.
-   */
-  private async deleteOutside(
-    held: Held,
-    asked: WorkOrderRequest<"inf:session:delete-outside">[0],
-  ): Promise<WorkOrderResponse<"inf:session:delete-outside">> {
-    if (held.removed) return { status: "unchanged", files: [] };
-    const folders = this.options.tasks.folders(held.task);
-    // Files from outside in its hand-over folder go first, whatever its conversation is doing.
-    for (const file of asked.files ?? [])
-      await rm(join(folders.temp, HANDOVER_IN_DIR_NAME, file), { force: true });
-    if (conversationWorking(this.facts(held))) return { status: "waiting", files: [] };
-    const rule = dueRule(asked.kinds);
-    const token = held.session ? crewmateResumeToken(held.session.resume()) : undefined;
-    const claude = this.options.claudeConfigDirs?.();
-    const files = conversationFiles(
-      { dir: folders.sessions, ...(token ? { token } : {}) },
-      claude ? await ClaudeFiles.list(claude) : undefined,
-    );
-    const { due, unread } = await dueAmong(files, rule, asked.legacy);
-    // i18n-exempt: a line in this computer's own log, read in English like its others
-    if (unread.length > 0) this.log(`${held.task}'s words from outside: ${unread.join("; ")}`);
-    if (due.length === 0) return { status: unread.length > 0 ? "waiting" : "unchanged", files: [] };
-    // A turn may have started while the files were read.
-    if (conversationWorking(this.facts(held))) return { status: "waiting", files: [] };
-    const session = held.session;
-    const reopen =
-      session && held.spec
-        ? { spec: held.spec, resume: crewmateResumeToken(session.resume()), renewal: held.renewal }
-        : undefined;
-    if (session) await this.releaseConversation(held);
-    const { changed, replaced, finished } = await rewriteSessionRecords(
-      folders.sessions,
-      due,
-      rule,
-      asked.legacy,
-    );
-    // A file it could not read, or that was written again each time its replacement was, keeps its words until the home asks again.
-    const status =
-      !finished || unread.length > 0 ? "waiting" : replaced > 0 ? "changed" : "unchanged";
-    let state: PlacedState | undefined;
-    // The home opens it again itself, after routing it (`reattach-only-open.md`).
-    if (reopen && asked.holdReopen) {
-      held.heldRenewal = reopen.renewal;
-      return { status, files: changed, reopen: true };
-    }
-    if (reopen) {
-      try {
-        state = await this.opens.open(held, {
-          ...reopen.spec,
-          ...(reopen.resume ? { resume: reopen.resume } : {}),
-        });
-        // The session it started over from earlier still stands until a turn of it finishes.
-        held.renewal ??= reopen.renewal;
-      } catch (error) {
-        this.log(`${held.task}'s conversation did not open again: ${messageOf(error)}`);
-      }
-    }
-    return { status, files: changed, ...(state ? { state } : {}) };
   }
 
   /**
