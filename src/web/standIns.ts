@@ -260,7 +260,7 @@ export function installedKeymap(system: KeySystem): KeymapSnapshot {
 }
 
 const ok = { ok: true } as const;
-const DICTATION_OFF: DictationSettings = { ...DEFAULT_DICTATION, enabled: false };
+const DICTATION_OFF: DictationSettings = { ...DEFAULT_DICTATION, enabled: true };
 
 const NOT_HERE = {
   "inf:update:status": true,
@@ -398,11 +398,11 @@ const ANSWERS: Record<string, Answer> = {
   // first mate refuses them to every device, so a browser answers them itself: off.
   "inf:settings:dictation:get": () => DICTATION_OFF,
   "inf:settings:dictation:set": () => DICTATION_OFF,
-  "inf:voice:status": () => ({ modelReady: false, firstUse: false }),
+  "inf:voice:status": () => ({ modelReady: true, firstUse: false }),
   "inf:voice:primed": () => ok,
   "inf:voice:mic-access": () => ({ access: "unknown" }),
   "inf:voice:open-mic-settings": () => ok,
-  "inf:voice:recognizer": () => ({ where: "none" }),
+  "inf:voice:recognizer": () => ({ where: "helper" }),
 
   "inf:cards:take-notified": () => ({ cardId: null }),
   "inf:cards:saved-files": () => ({ files: [], batch: null }),
