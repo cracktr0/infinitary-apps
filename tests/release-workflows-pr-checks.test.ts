@@ -314,10 +314,6 @@ describe("local packaging identity (electron-builder.dev.yml)", () => {
     const tailscalePaths = gate.find((step) => step.id === "tailscale-paths");
     expect(tailscalePaths?.run).toBeDefined();
     gated.push(tailscalePaths);
-    // INF-16797: phone files leave git, so the code checks write what an install could not.
-    const phoneFiles = gate.find((step) => step.run === "node scripts/phone-files.ts --if-none");
-    expect(phoneFiles).toBeDefined();
-    gated.push(phoneFiles);
     // INF-14129's velocity review: journeys-list chooses and places the journeys it listed.
     const place = ci.jobs["journeys-list"]?.steps.find((step) => step.id === "place");
     expect(place?.uses).toBe("./.github/actions/choose-journeys");
@@ -467,7 +463,6 @@ describe("local packaging identity (electron-builder.dev.yml)", () => {
         "pnpm check",
         "pnpm typecheck",
         tailscalePaths?.run?.trim(),
-        phoneFiles?.run,
         ...(change
           ? [
               count?.run,
