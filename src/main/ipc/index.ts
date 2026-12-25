@@ -111,7 +111,12 @@ export type IpcOptions = {
   /** The file viewer's open views (`../frames/fileViews`). */
   fileViews: FileViews;
   /** Where this computer transcribes, asked once per run, and the voice helper that does it there. */
-  voice: { place: () => Promise<RecognizerPlace>; helper: RecognizerClient };
+  voice: {
+    place: () => Promise<RecognizerPlace>;
+    helper: RecognizerClient;
+    /** Keeps a line in the app's voice log. */
+    log: (line: string) => void;
+  };
   /** Reset Infinitary, once the person confirmed it in Settings (./reset/running.ts). */
   reset: (ask?: ResetAsk) => Promise<ResetAnswer>;
   /** The yes of the work this computer runs for another first mate (docs/managed-policy.md, "A yes on this computer"). */
@@ -175,9 +180,20 @@ export function registerIpc(options: IpcOptions): void {
   for (const channel of CORE_INVOKE_CHANNELS) {
     // What only this program asks of the first mate, such as a held link, never reaches the page.
     if (PROGRAM_ONLY_CHANNELS.has(channel)) continue;
-    forwardInvoke(channel, rendererSource, (name, args, sender) =>
-      shell.dispatch(name, args as unknown[], viewerOf(sender)),
-    );
+    forwardInvoke(channel, rendererSource, (name, args, sender) => {
+      const answer = shell.dispatch(name, args as unknown[], viewerOf(sender));
+      // Dictation off ends the voice helper, so a pass still running stops
+      // using the graphics card or processor (#1686); the next press with
+      // Dictation on starts a fresh one.
+      if (name === "inf:settings:dictation:set")
+        void answer.then(
+          () => {
+            if (!shell.dictationEnabled()) voice.helper.release();
+          },
+          () => {},
+        );
+      return answer;
+    });
   }
 
   handleInvoke("inf:local-yes:work-get", rendererSource, () => workLocalYes.get());
@@ -758,11 +774,17 @@ export function registerIpc(options: IpcOptions): void {
   handleInvoke("inf:voice:recognizer", rendererSource, async () => ({
     where: await voice.place(),
   }));
+  // A failed request is logged here, where its error is still whole; the
+  // window only says it could not transcribe.
+  const loggedFailure = (request: string) => (error: unknown) => {
+    voice.log(`The ${request} failed: ${error instanceof Error ? error.message : String(error)}`);
+    throw error;
+  };
   handleInvoke("inf:voice:warm-up", rendererSource, async () => {
-    await voice.helper.warmUp();
+    await voice.helper.warmUp().catch(loggedFailure("warm-up"));
     return { ok: true as const };
   });
   handleInvoke("inf:voice:transcribe", rendererSource, async (_event, audio) => ({
-    text: await voice.helper.transcribe(audio),
+    text: await voice.helper.transcribe(audio).catch(loggedFailure("transcription")),
   }));
 }
