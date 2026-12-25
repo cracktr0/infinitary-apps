@@ -808,6 +808,7 @@ it("sends every Linux job to LINUX_RUNNER, and hosted Ubuntu when it is unset, u
     "intake-shadow.yml:read",
     "intake-shadow.yml:draft",
     "intake-shadow.yml:check",
+    "intake-shadow.yml:judge",
     "intake-shadow.yml:gate",
     "intake-shadow.yml:keep-cursor",
     "intake-shadow.yml:post",
