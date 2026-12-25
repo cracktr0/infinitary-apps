@@ -211662,6 +211662,9 @@
                     "pattern": "^[0-9a-f]{16}-[A-Za-z0-9_-]{1,100}\\.[A-Za-z0-9]{1,16}$"
                   }
                 },
+                "store": {
+                  "type": "boolean"
+                },
                 "holdReopen": {
                   "type": "boolean"
                 }
@@ -211892,6 +211895,10 @@
               ]
             },
             "reopen": {
+              "type": "boolean",
+              "const": true
+            },
+            "storeWent": {
               "type": "boolean",
               "const": true
             }

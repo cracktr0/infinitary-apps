@@ -1,10 +1,12 @@
 import { rm } from "node:fs/promises";
 import { basename, join, sep } from "node:path";
 import {
+  EARLIER_DELETED_NOTES,
   type KeptOutsideData,
   type OutsideDataDeleted,
   outsideDataDeletedNote,
 } from "@shared/savedOutsideData";
+import { removeStore } from "../antigravity/antigravityHomes";
 import { type AppPaths, crewmateSessionsDir, crewmateTempDir } from "../paths";
 import {
   type LegacyCalls,
@@ -20,7 +22,9 @@ import {
   conversationFiles,
   type DueKind,
   dueRule,
+  mayHold,
   sessionIdsIn,
+  storeDue,
   textFilesUnder,
   writeDue,
 } from "./outsideDataFiles";
@@ -36,7 +40,9 @@ import { FIRSTMATE_READER, type OutsideReads } from "./outsideReads";
  * the files that conversation is saved in - the session the app keeps, its
  * copy of a Claude session, and the Claude client's own transcript with the
  * outputs it saved beside it - and in the rules' runs that carried them.
- * Every file and every other line stays; the captain's D2 keeps sessions,
+ * The Antigravity program's own store of a conversation goes whole instead,
+ * and that conversation starts over at its next turn (`storeDue`).
+ * Every other file and every other line stays; the captain's D2 keeps sessions,
  * and their answer on INF-952 chose replacing a passage over removing one.
  * A crewmate's conversation on a computer that runs work is replaced there,
  * through that computer, with this Mac's copy of its record (`placed`).
@@ -112,11 +118,13 @@ export type SavedOutsideDataOptions = {
    * goes there, by that computer, and from this Mac's copy of its record
    * (`PlacedSessions.deleteOutside`), with the files from outside due in
    * its hand-over folder there, by kept name. Any answer but `gone` or a
-   * later one means that computer removed them.
+   * later one means that computer removed them. `store` says the ledger
+   * names words due in the Antigravity program's own store there, and any
+   * such answer that it holds them no more.
    */
   placed: (
     record: TaskRecord,
-    due: OutsideDue,
+    due: OutsideDue & { store: boolean },
     files: readonly string[],
   ) => Promise<PlacedOutsideVisit>;
   /** The rules' runs: their prompts and events, rewritten by their one writer. */
@@ -165,6 +173,7 @@ export class SavedOutsideData {
           ? this.options.panels?.deleteAll()
           : this.options.panels?.sweep(this.cutoffs()),
       );
+      await this.oweStores();
       const due = this.due();
       // Beside the live conversations' queue, which a first read of every set-aside folder would hold up.
       const aside = due && this.options.setAside?.delete(due);
@@ -199,10 +208,36 @@ export class SavedOutsideData {
       const cutoff = this.cutoff();
       if (cutoff === undefined) return;
       this.panelsDo(() => this.options.panels?.sweep(this.cutoffs()));
+      await this.oweStores();
       const readers = this.options.reads.due(cutoff);
       if (readers.length) await this.visitAll(readers, { full: false });
     });
     await aside;
+  }
+
+  /**
+   * Once: an earlier version put a note where an open conversation's words
+   * were and settled its hours, while the Antigravity program's store kept
+   * the words. Each open task whose text holds such a note is due again,
+   * wherever it runs: this computer may have no copy of its store.
+   */
+  private async oweStores(): Promise<void> {
+    const { reads, paths } = this.options;
+    if (reads.storesWereOwed()) return;
+    const notes = [
+      ...this.options.kept().map((kind) => outsideDataDeletedNote(kind.what)),
+      ...EARLIER_DELETED_NOTES,
+    ];
+    const owed: string[] = [];
+    for (const { id, closedAt } of this.options.tasks()) {
+      if (closedAt !== null) continue;
+      for (const file of textFilesUnder(crewmateSessionsDir(paths, id)))
+        if (await mayHold(file, notes)) {
+          owed.push(id);
+          break;
+        }
+    }
+    reads.oweStores(owed);
   }
 
   /** A panel's store that could not be cleaned is said, and the conversations still go. */
@@ -301,6 +336,8 @@ export class SavedOutsideData {
   ): Promise<Visit> {
     const rule = dueRule(due.kinds);
     const legacy = due.legacy;
+    const { reads } = this.options;
+    let recordDir: string | undefined;
     let records = 0;
     let noWriter = false;
     let filesOf: (claude: ClaudeFiles) => string[];
@@ -328,9 +365,10 @@ export class SavedOutsideData {
       const removed = dueSaved.filter((file) => !stays?.includes(file));
       if (record.deviceId) {
         // Its conversation is on the computer that runs it: that computer replaces it there.
-        const there = await this.options.placed(record, due, dueSaved);
-        if (typeof there === "string" && there !== "gone")
-          this.options.reads.removed(reader, removed);
+        const store = reads.mayBeInStore(reader, cutoff);
+        const there = await this.options.placed(record, { ...due, store }, dueSaved);
+        if (typeof there === "string" && there !== "gone") reads.removed(reader, removed);
+        if (store && (there === "changed" || there === "unchanged")) reads.storeWent(reader);
         if (there !== "gone") return there;
         // That computer is no longer on the list, so this Mac's copy is all that is left, and
         // nothing finishes a line its copying was cut in.
@@ -340,10 +378,12 @@ export class SavedOutsideData {
         for (const file of dueSaved) await rm(join(dir, file), { force: true });
         this.options.reads.removed(reader, removed);
       }
+      const dir = crewmateSessionsDir(this.options.paths, record.id);
+      recordDir = dir;
       filesOf = (listed) =>
         conversationFiles(
           {
-            dir: crewmateSessionsDir(this.options.paths, record.id),
+            dir,
             ...(record.sessionFile ? { token: record.sessionFile } : {}),
           },
           listed,
@@ -355,20 +395,33 @@ export class SavedOutsideData {
     const since = full ? undefined : this.options.reads.earliestDue(reader, cutoff);
     const cleared = this.unfinished.get(reader) ?? new ClearedFiles();
     this.unfinished.set(reader, cleared);
-    const { due: dueFiles, unread } = await cleared.dueIn(files, { ...due, noWriter }, since);
+    const { due: found, unread } = await cleared.dueIn(files, { ...due, noWriter }, since);
+    const { store, due: dueFiles } = recordDir
+      ? await storeDue(recordDir, found, reads.mayBeInStore(reader, cutoff))
+      : { due: found };
     let changed = records;
-    if (dueFiles.length > 0) {
+    if (store || dueFiles.length > 0) {
       // The first mate keeps every conversation it ever had, and words read
       // a month ago sit in ones it left long since. Letting go of the live
       // conversation for those makes its next turn open it again, read the
       // whole context again and wait for the client: only its own files need it.
       const live = reader === FIRSTMATE_READER ? this.firstmateLive() : () => true;
       const liveDue = dueFiles.filter((due) => live(due.file)).length;
-      if (liveDue > 0) {
+      if (store || liveDue > 0) {
         if (!(await this.options.conversations.release(reader))) return "waiting";
         this.options.log(
           `[outside-data] ${reader}: let go of its conversation to rewrite ${liveDue} of its files (${dueFiles.length} due)`,
         );
+      }
+      if (store) {
+        if (this.options.conversations.held(reader)) return "waiting";
+        // Before the text that says it is due: what cannot go now is found due again.
+        await removeStore(store, this.options.paths.worktreeTrashDir);
+        reads.storeWent(reader);
+        this.options.log(
+          `[outside-data] ${reader}: removed its Antigravity conversations, so its next turn starts a new one`,
+        );
+        changed += 1;
       }
       const written = await writeDue(
         dueFiles,
@@ -385,6 +438,8 @@ export class SavedOutsideData {
       changed += written.replaced;
     }
     if (unread.length > 0) throw new Error(unread.join("; "));
+    // Without a store now, one it begins later holds none of what is due.
+    if (reads.mayBeInStore(reader, cutoff)) reads.storeWent(reader);
     return changed ? "changed" : "unchanged";
   }
 

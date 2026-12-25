@@ -19,12 +19,7 @@ import { COMMAND_OUTPUT_DIR_NAME } from "../tasks/keptFilesStore";
 import { TEMP_DIR_NAME } from "../tasks/taskTemp";
 import { arriveUnderWay } from "./arriving";
 import { MOVED_AWAY_DIR } from "./record";
-import {
-  foldersIn,
-  removeSetAsideSignIns,
-  type SetAsideTask,
-  setAsideTasks,
-} from "./setAsideTasks";
+import { foldersIn, removeLeftStores, type SetAsideTask, setAsideTasks } from "./setAsideTasks";
 
 /**
  * What the last pass read, under `moved-away/` beside the moves' folders and
@@ -258,8 +253,8 @@ async function cleansSetAside(workDir: string): Promise<boolean> {
 
 /**
  * The set-aside task folders on a computer that runs work, such as the one a
- * first mate left: their sign-ins go as its run starts, and their words from
- * outside when the home sends `inf:computer:set-aside-words`.
+ * first mate left: the Antigravity program's folders go as its run starts, and
+ * their words from outside when the home sends `inf:computer:set-aside-words`.
  */
 export function setAsideWordsOnWork(
   workDir: string,
@@ -268,7 +263,7 @@ export function setAsideWordsOnWork(
   const homeData = dirname(workDir);
   const words = new SetAsideWords(homeData, log);
   void cleansSetAside(workDir).then((cleans) =>
-    cleans ? removeSetAsideSignIns(homeData) : undefined,
+    cleans ? removeLeftStores(homeData, log) : undefined,
   );
   return async (args) => {
     const [due] = setAsideWordsOrders[SET_ASIDE_WORDS_ORDER].request.parse(args);

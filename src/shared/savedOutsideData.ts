@@ -71,6 +71,10 @@ export function outsideDataDeletedNote(what: string): string {
   return `[${what} deleted]`;
 }
 
+/** Notes an earlier version left where Google's words were. */
+// i18n-exempt: matched in saved conversations as that version wrote it, never shown
+export const EARLIER_DELETED_NOTES = [outsideDataDeletedNote("Gmail and Calendar content")];
+
 type KeptWords = Omit<KeptOutsideData, "label"> & { label?: string };
 
 function whatOf(kept: readonly KeptWords[]): string {

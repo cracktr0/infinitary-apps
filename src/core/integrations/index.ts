@@ -39,6 +39,7 @@ export {
   dueIn,
   dueRule,
   rewrite as rewriteOutsideData,
+  storeDue,
   textFilesUnder,
   writeDue as writeDueOutsideData,
 } from "./outsideDataFiles";

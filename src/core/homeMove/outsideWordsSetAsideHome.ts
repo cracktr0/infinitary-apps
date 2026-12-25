@@ -8,7 +8,7 @@ import { contractChange, listsChange } from "../connection/contractChanges";
 import { type OutsideDue, READ_HOUR_MS, type SetAsideOutside } from "../integrations";
 import type { WorkDevices } from "../placed/workDevices";
 import { SetAsideWords } from "./outsideWordsSetAside";
-import { removeSetAsideSignIns } from "./setAsideTasks";
+import { removeLeftStores } from "./setAsideTasks";
 
 /** Computers that replace words from outside in the task folders set aside there (`set-aside-words.md`). */
 const SET_ASIDE_WORDS = contractChange(SET_ASIDE_WORDS_CHANGE);
@@ -105,8 +105,8 @@ export class SetAsideEverywhere implements SetAsideOutside {
 }
 
 /**
- * The task folders set aside, as the home cleans them: the sign-ins of those
- * here go now, since a move or join sets folders aside only around a start,
+ * The task folders set aside, as the home cleans them: the Antigravity
+ * program's folders in those here go now, since a move or join sets folders aside only around a start,
  * and the words from outside of every place at the outside-data pass.
  */
 export function homeSetAsideWords(
@@ -116,7 +116,7 @@ export function homeSetAsideWords(
   now: () => number,
 ): SetAsideOutside {
   const log = (line: string) => console.warn(`[infinitary] ${line}`);
-  void removeSetAsideSignIns(homeData);
+  void removeLeftStores(homeData, log);
   return new SetAsideEverywhere({
     here: new SetAsideWords(homeData, log),
     work,
