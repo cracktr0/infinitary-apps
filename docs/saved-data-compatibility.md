@@ -703,6 +703,12 @@ It lets the first mate's captain-click context seek the captain's recent events 
 The read keeps its existing timestamp boundary, source filter and newest-first order.
 An older build opens the same database and keeps the index up to date on its own writes.
 
+## Task event steer reads index
+
+The optional `task_events_steer_reads` index on `(task_id, at, id)` and the length of each steer's `prompts` list, over the `steered` events, is installed on opening the current schema, without a migration version or changed table shape.
+It lets the merge question check the captain's words it keeps for a task (`TaskService.transcriptMarks`) without reading each steer's words, which sit before `data_json` in each row.
+An older build opens the same database, reads the steers as before and keeps the index up to date on its own writes.
+
 ## Automation run indexes
 
 The optional `schedule_runs_waiting` index on `(schedule_id, id)`, over the runs whose delivery still waits, and `schedule_runs_inbox` index on `inbox_id`, over the runs an inbox row carries, are installed on opening the current schema, without a migration version or changed table shape.
