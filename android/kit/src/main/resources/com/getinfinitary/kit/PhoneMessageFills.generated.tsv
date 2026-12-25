@@ -9537,6 +9537,8 @@ uiTaskPriorityHigh
 uiTaskPriorityLow		
 uiTaskPriorityNormal		
 uiTaskPriorityUrgent		
+uiTaskResourceMemoryGb	size	
+uiTaskResourceMemoryMb	size	
 uiTaskResourceRun		
 uiTaskResourceRunDisk	space	
 uiTaskResourceRunFree	memory,processors	processors
