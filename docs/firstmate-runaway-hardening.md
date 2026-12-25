@@ -43,6 +43,7 @@ A busy multi-tool turn of short requests is allowed.
 
 The seat keeps the same bounds whichever backend serves it (decision D5, one-session step 7).
 The time bounds are the host's: one watcher (`src/core/session/bounds.ts`) wraps both session factories in the composition root, rides one `session-bounds` registration on the host's ticker while any watched session lives, and cuts a turn with the contract's `abort(failure)`, so both fire at the first tick after they are due (the 300-second bound between 300 and 360 s).
+A turn the Claude client starts by itself runs under the same two clocks as a prompt's.
 The request bounds are each backend's own, set from the spec's `bounds.request`.
 Crewmates and the decision models' questions carry no time bound and none of the seat's request bounds.
 

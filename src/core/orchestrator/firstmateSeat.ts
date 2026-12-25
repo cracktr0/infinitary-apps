@@ -124,6 +124,8 @@ type FirstmateSeatHost = {
    */
   sessionOpened(conversation: string): void;
   onSessionEvent(event: SessionEvent): void;
+  /** The attached session is let go: none of its events arrive any more. */
+  sessionReleased(): void;
   /** One delivery attempt of the first mate's inbox lane. */
   drain(): Promise<void>;
 };
@@ -231,6 +233,7 @@ export class FirstmateSeat {
     this.unsubscribe = undefined;
     this.session?.dispose();
     this.session = undefined;
+    this.host.sessionReleased();
   }
 
   /**

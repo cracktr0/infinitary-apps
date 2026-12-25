@@ -188,6 +188,7 @@ describe("Antigravity per-account folder isolation", () => {
         contextChanged: () => {},
         sessionOpened: () => {},
         onSessionEvent: () => {},
+        sessionReleased: () => {},
         drain: async () => {},
       },
     );
