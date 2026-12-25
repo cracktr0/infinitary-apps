@@ -7,6 +7,7 @@ import {
   outsideDataDeletedNote,
 } from "@shared/savedOutsideData";
 import { removeStore } from "../antigravity/antigravityHomes";
+import { takeOwnTurn } from "../ownTurns";
 import { type AppPaths, crewmateSessionsDir, crewmateTempDir } from "../paths";
 import {
   type LegacyCalls,
@@ -94,6 +95,8 @@ export type SavedOutsideDataOptions = {
   reads: OutsideReads;
   task: (taskId: string) => TaskRecord | undefined;
   tasks: () => readonly TaskRecord[];
+  /** The open tasks by id alone: a pass no click asked for reads no long record whole in one turn. */
+  openTasks: () => readonly string[];
   /** Each fenced kind and how long its words stay (`IntegrationBinding.kept`). */
   kept: () => readonly KeptOutsideData[];
   /** The names an unfenced call reached each kind by. */
@@ -229,8 +232,9 @@ export class SavedOutsideData {
       ...EARLIER_DELETED_NOTES,
     ];
     const owed: string[] = [];
-    for (const { id, closedAt } of this.options.tasks()) {
-      if (closedAt !== null) continue;
+    for (const id of this.options.openTasks()) {
+      // Listing a task's files is synchronous, and a long record has hundreds of open tasks.
+      await takeOwnTurn();
       for (const file of textFilesUnder(crewmateSessionsDir(paths, id)))
         if (await mayHold(file, notes)) {
           owed.push(id);
