@@ -22,11 +22,8 @@ struct PhoneCards<Content: View>: View {
     @State var sent = 0
     /// The crew scene's last scroll reading, kept here because the scene is drawn fresh each time the last card leaves.
     @State private var scenePan = PanReading()
-    /// INF-2565, the captain: "i don't think we should auto flip". A revision gives the card a new offer, so its pane is
-    /// built again to draw the new body; the side it shows and the thread it has read live here, per card, and outlast that.
-    @State var sides: [String: PhoneCardSide] = [:]
-    /// INF-5608 piece 2: each card's field photos, kept here past its pane, so a refused press brings them back to it.
-    @State var fieldPhotos: [String: [PhonePhoto]] = [:]
+    /// Each card's side, field photos and draft, which its pane reads and writes.
+    @State var links = PhoneCardLinks()
     /// INF-3110: where the row of cards stands while a finger or a page turn moves it.
     @State var row = PhoneCardRow()
     /// INF-9611: deck drag, bookmark, popover menu, and 4-second Undo hold when Swipe to decide is on.
@@ -100,6 +97,7 @@ struct PhoneCards<Content: View>: View {
     }
 
     var body: some View {
+        let _ = PhoneDraws.drew("cards")
         layout(AnyView(stage), AnyView(Group { if hasPager { pager } }))
         // INF-3462: no fill of its own, so the crew scene Home draws under the stage shows past the stage's edges.
         // INF-589 item 12: a soft tap once the computer accepts an answer or a reply; never on a page turn.
@@ -107,6 +105,7 @@ struct PhoneCards<Content: View>: View {
         // INF-9611: one light selection tick each time a throw crosses the decide line.
         .sensoryFeedback(.selection, trigger: deck.tickCount)
         .onAppear {
+            PhoneHoldProbe.shared?.throwCard = { throwForProbe() }
             deckBridge.flushBeforeTap = { flushHeld() }
             deckBridge.tapFlyOff = { await playTapFlyOff($0, $1) }
             deckBridge.tapSettled = { tapSettled($0) }
@@ -175,7 +174,7 @@ struct PhoneCards<Content: View>: View {
             previousIDs = ids
             heldIDs = Set(session.openStack.map(\.id)).subtracting(ids)
             if !moving && swipedFrom == nil { bodies.keep(only: ids.isEmpty ? [] : keptCards); bodies.setAside(except: card) }
-            sides = sides.filter { ids.contains($0.key) || $0.key == past?.id }; fieldPhotos = fieldPhotos.filter { ids.contains($0.key) || !$0.value.isEmpty }
+            links.turnBack(except: Set(ids + [past?.id].compactMap { $0 }))
             if let past, ids.contains(past.id) { self.past = nil }
             reconcileDeckStack()
         }
@@ -261,12 +260,7 @@ struct PhoneCards<Content: View>: View {
             PhonePanelCardPane(entryID: entry, model: panels, shown: shown, visible: visible, row: row)
         } else {
             PhoneCardPane(card: card, session: session, bodies: card.isPast ? nil : bodies,
-                // INF-5445 piece 2: each card's picks, the words in its field and its queued notes are the card's draft,
-                // which the session shares with every other screen (docs/ios.md, "Unsent picks on the phone").
-                fill: card.isPast ? card.value["answers"] : session.cardDrafts.fill(card.id),
-                reply: Binding(get: { session.cardDrafts.words[card.id] ?? "" }, set: { session.cardDrafts.type(card.id, words: $0) }),
-                notes: Binding(get: { session.cardDrafts.notes[card.id] ?? [] }, set: { session.cardDrafts.note(card.id, notes: $0) }),
-                photos: Binding(get: { fieldPhotos[card.id] ?? [] }, set: { fieldPhotos[card.id] = $0 }),
+                link: links.link(card.id, session),
                 onSeen: { session.markSeen(card) },
                 onRead: { newRead.insert(Self.newKey(card)) },
                 onHide: { past = nil },
@@ -275,8 +269,8 @@ struct PhoneCards<Content: View>: View {
                 replyLeaves: replyLeaves,
                 row: row,
                 onTask: { messageContext.openTask = $0 }, onDraft: { messageContext.draft = $0 },
-                side: Binding(get: { sides[card.id] ?? PhoneCardSide() }, set: { sides[card.id] = $0 }),
                 deckBridge: deckBridge, voice: shown ? voiceHooks : nil)
+                .equatable()
         }
     }
 
@@ -806,10 +800,11 @@ struct PhoneCardPane: View {
     let session: ReadOnlySession
     /// INF-3460: the row's kept bodies; none for a past card, which stands alone.
     let bodies: PhoneCardBodies?
-    @Binding var reply: String
-    /// INF-3296's phone piece: the notes waiting for this card's reply.
-    @Binding var notes: [PhoneJSON]
-    @Binding var photos: [PhonePhoto]
+    /// The card's side, its field and its queued notes (`PhoneCardLink`).
+    @Bindable var link: PhoneCardLink
+    var reply: String { get { link.reply } nonmutating set { link.reply = newValue } }
+    var notes: [PhoneJSON] { get { link.notes } nonmutating set { link.notes = newValue } }
+    var photos: [PhonePhoto] { get { link.photos } nonmutating set { link.photos = newValue } }
     let onSeen: () -> Void
     /// The card drew while shown at rest, in reach or not, which is what "N new" counts as read (`newRead`).
     let onRead: () -> Void
@@ -845,7 +840,7 @@ struct PhoneCardPane: View {
     @State var problem: String?
     /// INF-1919, the captain's pick: the thread lives on the card's back, and the card turns over to show it.
     /// INF-2565: the side, the read count and the face's offer are the stage's, so a revision never turns the card.
-    @Binding var side: PhoneCardSide
+    var side: PhoneCardSide { get { link.side } nonmutating set { link.side = newValue } }
     /// INF-9611: bridges this pane with the deck controller when Swipe to decide is on.
     var deckBridge: PhoneDeckBridge? = nil
     /// The call's voice's reach into the shown card; nil on a card beside it.
@@ -930,11 +925,11 @@ struct PhoneCardPane: View {
 
     enum CardSide { case face, back }
 
-    init(card: PhoneCard, session: ReadOnlySession, bodies: PhoneCardBodies?, fill: PhoneJSON, reply: Binding<String>, notes: Binding<[PhoneJSON]>,
-         photos: Binding<[PhonePhoto]>, onSeen: @escaping () -> Void, onRead: @escaping () -> Void, onHide: @escaping () -> Void, onSent: @escaping () -> Void, shown: Bool, visible: Bool, replyLeaves: Bool,
+    init(card: PhoneCard, session: ReadOnlySession, bodies: PhoneCardBodies?, link: PhoneCardLink,
+         onSeen: @escaping () -> Void, onRead: @escaping () -> Void, onHide: @escaping () -> Void, onSent: @escaping () -> Void, shown: Bool, visible: Bool, replyLeaves: Bool,
          row: PhoneCardRow, onTask: @escaping (String) -> Void, onDraft: @escaping (String) -> Void,
-         side: Binding<PhoneCardSide>, deckBridge: PhoneDeckBridge? = nil, voice: PhoneVoiceHooks? = nil) {
-        self.card = card; self.session = session; _reply = reply; _notes = notes; _photos = photos
+         deckBridge: PhoneDeckBridge? = nil, voice: PhoneVoiceHooks? = nil) {
+        self.card = card; self.session = session; self.link = link
         self.onSeen = onSeen; self.onRead = onRead; self.onHide = onHide; self.onSent = onSent
         self.shown = shown; self.visible = visible; self.replyLeaves = replyLeaves
         self.row = row; self.onTask = onTask; self.onDraft = onDraft
@@ -942,10 +937,11 @@ struct PhoneCardPane: View {
         self.deckBridge = deckBridge
         self.voice = voice
         // INF-3460: a card the row kept loaded beside the shown one arrives with its body already drawn.
-        _host = State(initialValue: bodies?.body(card) { Self.bodyHost(card, session, fill) } ?? Self.bodyHost(card, session, fill))
-        _side = side
+        // The draft is read only to make a body, so a pick on it never draws the view that makes this pane.
+        let made = { Self.bodyHost(card, session, card.isPast ? card.value["answers"] : session.cardDrafts.fill(card.id)) }
+        _host = State(initialValue: bodies?.body(card, make: made) ?? made())
         // A pane built again while its back shows starts on the back, with no turn.
-        let showsBack = side.wrappedValue.turned && Self.hasBack(card, Self.messages(card, session))
+        let showsBack = link.side.turned && Self.hasBack(card, Self.messages(card, session))
         _flipped = State(initialValue: showsBack); _backMounted = State(initialValue: showsBack)
     }
     static func bodyHost(_ card: PhoneCard, _ session: ReadOnlySession, _ fill: PhoneJSON,
@@ -969,7 +965,7 @@ struct PhoneCardPane: View {
     }
     static func messages(_ card: PhoneCard, _ session: ReadOnlySession) -> [PhoneJSON] {
         if card.isPast { return card.value["messages"].list }
-        let thread = session.threads[card.id]?["messages"].list ?? []
+        let thread = session.thread(card.id)?["messages"].list ?? []
         // INF-3071: a card its author ended carries the computer's app line, as on the Mac, among the
         // messages by when it ended, so a line written after it, naming the work a reply started, reads under it.
         guard let line = card.endedLine else { return thread }
@@ -1089,6 +1085,7 @@ struct PhoneCardPane: View {
     }
 
     var body: some View {
+        let _ = PhoneDraws.drew(shown ? "card" : "next")
         ZStack(alignment: .top) {
             PhoneCardFace(pane: self).modifier(PhoneCardTurn(angle: turnAngle, back: false))
             if backMounted && hasBack { PhoneCardBack(pane: self).modifier(PhoneCardTurn(angle: turnAngle, back: true)) }
@@ -1171,7 +1168,7 @@ struct PhoneCardPane: View {
         .onChange(of: shown ? PhoneSwipeCardVersion(card) : nil) { _, _ in discardOffer = nil }
         .onChange(of: showsBack) { _, _ in discardOffer = nil }
         // INF-1919: a reply that lands while the face shows lights the latest line and never turns the card.
-        .onChange(of: card.isPast || session.threads[card.id] != nil, initial: true) { _, read in
+        .onChange(of: card.isPast || session.thread(card.id) != nil, initial: true) { _, read in
             if read && readCount == nil { readCount = messages.count }
         }
         .onChange(of: messages.count) { _, count in if showsBack { readCount = count } }
@@ -1202,7 +1199,7 @@ struct PhoneCardPane: View {
             photoSelection = $0
         }
         .task(id: photoSelection) { await loadPhotos() }
-        .waitingPhotoViewer($photos, $look, session: session) { replyFocus = showsBack ? .back : .face }
+        .waitingPhotoViewer($link.photos, $look, session: session) { replyFocus = showsBack ? .back : .face }
         .fullScreenCover(isPresented: $cameraOpen) {
             PhoneCamera { image in
                 do {
