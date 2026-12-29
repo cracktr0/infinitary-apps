@@ -110,17 +110,19 @@ const EMPTY_SHELL_INPUT_PREFIX = "exec </dev/null\n";
 /**
  * Windows: Claude crewmate shell commands run without `infinitary-crew-shell`
  * (issue 2715), so this PreToolUse hook restores the empty input that script
- * gives commands on macOS and Linux. When a command holds a heredoc, the
- * client leaves the shell's input open and never writes to it, so a program
- * reading stdin (such as a bare `cat`) would hang; prepending `exec </dev/null`
- * closes stdin without starting a subshell or breaking heredocs, hooks, or
- * stdio tool servers.
+ * gives commands on macOS and Linux. On Windows the client leaves a command's
+ * input open only when the command contains `<` (a heredoc, here-string, or
+ * input redirection), so only those commands get `exec </dev/null` prepended;
+ * commands without `<` stay untouched so the client's own permission check
+ * still recognizes harmless read-only commands.
  */
 export function emptyShellInput(): HookCallback {
   return async (input) => {
     const call = input as { tool_name?: unknown; tool_input?: Record<string, unknown> };
     const command = call.tool_input?.command;
-    if (call.tool_name !== "Bash" || typeof command !== "string") return {};
+    if (call.tool_name !== "Bash" || typeof command !== "string" || !command.includes("<")) {
+      return {};
+    }
     return {
       hookSpecificOutput: {
         hookEventName: "PreToolUse",

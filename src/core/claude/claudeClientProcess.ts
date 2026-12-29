@@ -61,6 +61,27 @@ export class ClaudeClientExit {
 const CLAUDE_CLIENT_LABEL = "Claude Code";
 
 /**
+ * Windows: `detached: true` passes `DETACHED_PROCESS`, which causes Windows to
+ * ignore `CREATE_NO_WINDOW` (`windowsHide: true`), leaving the client with no
+ * console so any console program it starts plainly flashes a visible window.
+ * Starting this tiny launcher detached keeps it outside Node's own job so it
+ * can join the crew and task jobs, and having it spawn the client with
+ * `windowsHide: true` (without `detached`) gives the client a hidden console
+ * while its own libuv kill-on-close job (with silent breakaway) ends the client
+ * when the launcher ends without ending commands the client started.
+ */
+// i18n-exempt: inline Node launcher script, never shown to a person.
+const WINDOWS_HIDDEN_CLIENT_LAUNCHER = [
+  "const [mode, file, ...args] = process.argv.slice(1);",
+  "const env = { ...process.env };",
+  'if (mode === "d") delete env.ELECTRON_RUN_AS_NODE;',
+  "else env.ELECTRON_RUN_AS_NODE = mode.slice(2);",
+  'const child = require("node:child_process").spawn(file, args, { stdio: "inherit", windowsHide: true, env });',
+  'child.once("exit", (code, signal) => process.exit(code ?? (signal ? 1 : 0)));',
+  'child.once("error", (err) => { process.stderr.write(String(err) + "\\n"); process.exit(127); });',
+].join("");
+
+/**
  * The hook: the executable, arguments, already-filtered environment and late
  * abort signal the SDK names, unchanged, on piped streams without a terminal.
  * The client's stderr goes to the host log. With an owner, the process started
@@ -84,10 +105,26 @@ export function claudeClientSpawn(input: {
             label: CLAUDE_CLIENT_LABEL,
           })
         : { file: options.command, args: options.args };
-    const child = spawn(command.file, command.args, {
+    const detached = input.lead !== undefined;
+    const hideDetachedConsole = detached && process.platform === "win32";
+    const priorRunAsNode = options.env?.ELECTRON_RUN_AS_NODE;
+    const spawnFile = hideDetachedConsole ? process.execPath : command.file;
+    const spawnArgs = hideDetachedConsole
+      ? [
+          "-e",
+          WINDOWS_HIDDEN_CLIENT_LAUNCHER,
+          priorRunAsNode === undefined ? "d" : `v:${priorRunAsNode}`,
+          command.file,
+          ...command.args,
+        ]
+      : command.args;
+    const spawnEnv = hideDetachedConsole
+      ? { ...options.env, ELECTRON_RUN_AS_NODE: "1" }
+      : options.env;
+    const child = spawn(spawnFile, spawnArgs, {
       cwd: options.cwd,
       // The SDK received the session’s already-filtered hostEnv; do not re-add ambient switches or credentials.
-      env: options.env,
+      env: spawnEnv,
       signal: options.signal,
       windowsHide: true,
       // Node keeps a child it did not detach in a Windows job of its own, and
@@ -95,7 +132,7 @@ export function claudeClientSpawn(input: {
       // shell, so a client that leads one starts outside it. `lead` then nests
       // an app-owned kill-on-close job (`endWithApp`) so the client still ends
       // when the app closes or crashes while its commands stay in the task job.
-      detached: input.lead !== undefined,
+      detached,
       stdio: ["pipe", "pipe", "pipe"],
     });
     input.exit?.watch(child);

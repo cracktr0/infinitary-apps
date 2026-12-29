@@ -125,7 +125,9 @@ describe("canUseTool", () => {
         .hookSpecificOutput.updatedInput;
     };
 
-    const appCommand = await rewriteCommand("infinitary-task-axi report --summary ok --text ok");
+    const appCommand = await rewriteCommand(
+      "infinitary-task-axi report --summary ok --text 'a < b'",
+    );
     const appAsked: GateAction[] = [];
     const appGate = claudeActionGate({
       cwd: "/work",
@@ -143,7 +145,7 @@ describe("canUseTool", () => {
     expect(appResult).toEqual({ behavior: "allow", updatedInput: appCommand });
     expect(appAsked).toEqual([]);
 
-    const ordinaryCommand = await rewriteCommand("curl https://example.com");
+    const ordinaryCommand = await rewriteCommand("curl https://example.com < body.json");
     const { canUseTool, asked } = gate("full", "default");
     const ordinaryResult = await canUseTool("Bash", ordinaryCommand, {
       signal,
@@ -152,7 +154,7 @@ describe("canUseTool", () => {
     expect(ordinaryResult).toEqual({ behavior: "deny", message: "stopped by the gate" });
     expect(asked[0]).toMatchObject({
       held: true,
-      input: JSON.stringify({ command: "curl https://example.com" }),
+      input: JSON.stringify({ command: "curl https://example.com < body.json" }),
     });
   });
 });
