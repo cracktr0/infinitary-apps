@@ -1,8 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { existsSync } from "node:fs";
 import { connect, type Socket } from "node:net";
-import { join } from "node:path";
 import { PassThrough, type Readable, type Writable } from "node:stream";
 import koffi from "koffi";
 
@@ -119,22 +117,6 @@ export function buildWindowsEnvBlock(env: NodeJS.ProcessEnv | undefined): Buffer
   const block =
     entries.length > 0 ? `${entries.map(([k, v]) => `${k}=${v}`).join("\0")}\0\0` : "\0\0";
   return Buffer.from(block, "utf16le");
-}
-
-/** Resolves a bare executable name against `env.PATH` when `command` has no directory separator. */
-function resolveWindowsExecutable(command: string, env: NodeJS.ProcessEnv | undefined): string {
-  if (/[\\/]/.test(command)) return command;
-  const pathValue = env?.PATH ?? env?.Path ?? process.env.PATH ?? "";
-  const exts = command.includes(".") ? [""] : [".exe", ""];
-  for (const dir of pathValue.split(";")) {
-    const trimmed = dir.trim().replace(/^"|"$/g, "");
-    if (!trimmed) continue;
-    for (const ext of exts) {
-      const candidate = join(trimmed, `${command}${ext}`);
-      if (existsSync(candidate)) return candidate;
-    }
-  }
-  return command;
 }
 
 type Kernel32 = {
@@ -296,8 +278,7 @@ export function spawnWindowsHidden(options: WindowsHiddenSpawnOptions): WindowsH
   startupInfo.writeBigUInt64LE(handleAddress(hErr), 96);
 
   const procInfo = Buffer.alloc(PROCESS_INFORMATION_BYTES);
-  const resolved = resolveWindowsExecutable(options.command, options.env);
-  const cmdLine = buildWindowsCommandLine(resolved, options.args);
+  const cmdLine = buildWindowsCommandLine(options.command, options.args);
   const envBlock = buildWindowsEnvBlock(options.env);
 
   const ok = k32.createProcess(
