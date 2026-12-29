@@ -1,6 +1,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import { processRoots } from "../placed/processRoots";
+import { hostPlatform } from "../platform";
 import { asTaskProgram } from "../taskPrograms";
 
 /**
@@ -106,7 +107,7 @@ export function claudeClientSpawn(input: {
           })
         : { file: options.command, args: options.args };
     const detached = input.lead !== undefined;
-    const hideDetachedConsole = detached && process.platform === "win32";
+    const hideDetachedConsole = detached && hostPlatform() === "win32";
     const priorRunAsNode = options.env?.ELECTRON_RUN_AS_NODE;
     const spawnFile = hideDetachedConsole ? process.execPath : command.file;
     const spawnArgs = hideDetachedConsole
