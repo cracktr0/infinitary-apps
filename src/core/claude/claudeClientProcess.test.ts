@@ -1,3 +1,4 @@
+import type { ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { PassThrough, type Readable, type Writable } from "node:stream";
 import { describe, expect, it } from "vitest";
@@ -12,18 +13,55 @@ import {
 } from "../placed/windowsHiddenSpawn";
 import { ClaudeClientExit, claudeClientSpawn } from "./claudeClientProcess";
 
+/** A child the system answered with an error event, started (with a pid) or not. */
+function failedChild(code: string | undefined, pid?: number): ChildProcess {
+  const child = new EventEmitter() as unknown as ChildProcess & { pid: number | undefined };
+  child.pid = pid;
+  const error = Object.assign(new Error(`spawn /opt/claude ${code ?? ""}`), { code });
+  queueMicrotask(() => child.emit("error", error));
+  return child;
+}
+
+async function shortageAfter(child: ChildProcess): Promise<string | undefined> {
+  const exit = new ClaudeClientExit();
+  exit.watch(child);
+  await exit.running();
+  return exit.startShortage();
+}
+
+describe("a Claude client the system refused to start", () => {
+  it.each(["EAGAIN", "ENOMEM", "EMFILE", "ENFILE"])(
+    "names %s as a passing shortage",
+    async (code) => {
+      expect(await shortageAfter(failedChild(code))).toBe(code);
+    },
+  );
+
+  it.each(["ENOENT", "EACCES", undefined])("names no shortage for %s", async (code) => {
+    expect(await shortageAfter(failedChild(code))).toBeUndefined();
+  });
+
+  it("names no shortage for an error of a client that did start", async () => {
+    const exit = new ClaudeClientExit();
+    const child = failedChild("EAGAIN", 4242);
+    exit.watch(child);
+    await new Promise((resolve) => child.once("error", resolve));
+    expect(exit.startShortage()).toBeUndefined();
+  });
+});
+
 function fakeProcess(pid?: number): WindowsHiddenProcess {
   const emitter = new EventEmitter();
-  return Object.assign(emitter, {
-    pid,
-    stdin: new PassThrough() as Writable,
-    stdout: new PassThrough() as Readable,
-    stderr: new PassThrough() as Readable,
-    killed: false,
-    exitCode: null as number | null,
-    signalCode: null as NodeJS.Signals | null,
-    kill: () => true,
-  });
+  return Object.defineProperties(emitter, {
+    pid: { get: () => pid, enumerable: true },
+    stdin: { value: new PassThrough() as Writable, enumerable: true },
+    stdout: { value: new PassThrough() as Readable, enumerable: true },
+    stderr: { value: new PassThrough() as Readable, enumerable: true },
+    killed: { get: () => false, enumerable: true },
+    exitCode: { get: () => null, enumerable: true },
+    signalCode: { get: () => null, enumerable: true },
+    kill: { value: () => true, enumerable: true },
+  }) as WindowsHiddenProcess;
 }
 
 describe("claudeClientSpawn on Windows with lead", () => {
@@ -129,13 +167,26 @@ describe("windowsHiddenSpawn helpers", () => {
     expect(winSpawnErrorCode(1450)).toBe("EAGAIN");
   });
 
-  it("quotes Windows command-line arguments and builds a sorted UTF-16LE environment block", () => {
+  it("quotes Windows command-line arguments and deduplicates Path/PATH case-insensitively", () => {
     expect(quoteWindowsArg("plain")).toBe("plain");
     expect(quoteWindowsArg("")).toBe('""');
     expect(quoteWindowsArg('a "b" c\\')).toBe('"a \\"b\\" c\\\\"');
     const cmd = buildWindowsCommandLine("C:\\Program Files\\claude.exe", ["--flag", "a b"]);
     expect(cmd.toString("utf16le")).toBe('"C:\\Program Files\\claude.exe" --flag "a b"\0');
-    const env = buildWindowsEnvBlock({ Z_VAR: "2", a_var: "1", SKIP: undefined });
-    expect(env?.toString("utf16le")).toBe("a_var=1\0Z_VAR=2\0\0");
+
+    const pathSecond = buildWindowsEnvBlock({
+      Path: "C:\\OldDesktop",
+      PATH: "C:\\TaskBin;C:\\New",
+      Z_VAR: "2",
+      a_var: "1",
+      SKIP: undefined,
+    });
+    expect(pathSecond?.toString("utf16le")).toBe("a_var=1\0PATH=C:\\TaskBin;C:\\New\0Z_VAR=2\0\0");
+
+    const pathFirst = buildWindowsEnvBlock({
+      PATH: "C:\\TaskBin;C:\\New",
+      Path: "C:\\OldDesktop",
+    });
+    expect(pathFirst?.toString("utf16le")).toBe("PATH=C:\\TaskBin;C:\\New\0\0");
   });
 });

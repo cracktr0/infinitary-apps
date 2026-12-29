@@ -24,6 +24,7 @@ const PIPE_ACCESS_DUPLEX = 0x0000_0003;
 const PIPE_TYPE_BYTE = 0x0000_0000;
 const PIPE_WAIT = 0x0000_0000;
 const PIPE_BUFFER_BYTES = 65_536;
+const HANDLE_FLAG_INHERIT = 0x0000_0001;
 const STARTF_USESTDHANDLES = 0x0000_0100;
 const CREATE_SUSPENDED = 0x0000_0004;
 const CREATE_UNICODE_ENVIRONMENT = 0x0000_0400;
@@ -106,14 +107,25 @@ export function buildWindowsCommandLine(command: string, args: readonly string[]
   return Buffer.from(`${line}\0`, "utf16le");
 }
 
-/** Builds a sorted UTF-16LE `KEY=VALUE\0...\0\0` environment block for `CreateProcessW`. */
+/**
+ * Builds a sorted UTF-16LE `KEY=VALUE\0...\0\0` environment block for
+ * `CreateProcessW`, deduplicating names case-insensitively with the same winner
+ * as Node's `child_process.spawn` on Windows (`PATH` over `Path`, otherwise
+ * later entries win).
+ */
 export function buildWindowsEnvBlock(env: NodeJS.ProcessEnv | undefined): Buffer | null {
   if (!env) return null;
-  const entries = Object.entries(env)
-    .filter((pair): pair is [string, string] => pair[1] !== undefined)
-    .sort(([a], [b]) =>
-      a.toUpperCase() < b.toUpperCase() ? -1 : a.toUpperCase() > b.toUpperCase() ? 1 : 0,
-    );
+  const deduped = new Map<string, [string, string]>();
+  for (const [key, value] of Object.entries(env)) {
+    if (value === undefined) continue;
+    const upper = key.toUpperCase();
+    // Exact `PATH` always beats another casing such as inherited `Path`.
+    if (upper === "PATH" && key !== "PATH" && deduped.get(upper)?.[0] === "PATH") continue;
+    deduped.set(upper, [key, value]);
+  }
+  const entries = [...deduped.values()].sort(([a], [b]) =>
+    a.toUpperCase() < b.toUpperCase() ? -1 : a.toUpperCase() > b.toUpperCase() ? 1 : 0,
+  );
   const block =
     entries.length > 0 ? `${entries.map(([k, v]) => `${k}=${v}`).join("\0")}\0\0` : "\0\0";
   return Buffer.from(block, "utf16le");
@@ -147,6 +159,7 @@ type Kernel32 = {
   terminateProcess: (proc: unknown, exitCode: number) => number;
   getExitCodeProcess: (proc: unknown, code: Buffer) => number;
   closeHandle: (handle: unknown) => number;
+  setHandleInformation: (handle: unknown, mask: number, flags: number) => number;
 };
 
 let cachedKernel32: Kernel32 | undefined;
@@ -173,6 +186,8 @@ function kernel32(): Kernel32 {
     getExitCodeProcess: lib.func("int __stdcall GetExitCodeProcess(void*, uint32*)"),
     // i18n-exempt: Win32 C declarations for koffi
     closeHandle: lib.func("int __stdcall CloseHandle(void*)"),
+    // i18n-exempt: Win32 C declarations for koffi
+    setHandleInformation: lib.func("int __stdcall SetHandleInformation(void*, uint32, uint32)"),
   };
   return cachedKernel32;
 }
@@ -305,8 +320,15 @@ export function spawnWindowsHidden(options: WindowsHiddenSpawnOptions): WindowsH
   const hThread = koffi.decode(procInfo, 8, "void*");
   const pid = procInfo.readUInt32LE(16);
 
+  // Clear inheritance immediately so no concurrent spawn in this process can
+  // inherit these pipe handles while the client waits for its sockets.
+  k32.setHandleInformation(hIn, HANDLE_FLAG_INHERIT, 0);
+  k32.setHandleInformation(hOut, HANDLE_FLAG_INHERIT, 0);
+  k32.setHandleInformation(hErr, HANDLE_FLAG_INHERIT, 0);
+
   let killed = false;
   let exited = false;
+  let failedStart = false;
   let exitCode: number | null = null;
   let signalCode: NodeJS.Signals | null = null;
   let threadClosed = false;
@@ -332,21 +354,75 @@ export function spawnWindowsHidden(options: WindowsHiddenSpawnOptions): WindowsH
   };
 
   // Assign the suspended process to the crew, task, and endWithApp jobs before
-  // its first instruction runs.
-  options.onSpawn?.(pid);
+  // its first instruction runs. If `onSpawn` throws, terminate the suspended
+  // process, close all handles, and report the error asynchronously.
+  let onSpawnError: unknown;
+  try {
+    options.onSpawn?.(pid);
+  } catch (err) {
+    onSpawnError = err;
+  }
+  if (onSpawnError !== undefined) {
+    k32.terminateProcess(hProcess, 1);
+    closeThread();
+    closePipes();
+    closeProcess();
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    stdin.end();
+    stdout.end();
+    stderr.end();
+    const proc = Object.defineProperties(emitter, {
+      pid: { get: () => pid, enumerable: true },
+      stdin: { value: stdin as Writable, enumerable: true },
+      stdout: { value: stdout as Readable, enumerable: true },
+      stderr: { value: stderr as Readable, enumerable: true },
+      killed: { get: () => true, enumerable: true },
+      exitCode: { get: () => null, enumerable: true },
+      signalCode: { get: () => "SIGTERM" as NodeJS.Signals, enumerable: true },
+      kill: { value: () => false, enumerable: true },
+    }) as WindowsHiddenProcess;
+    const error = onSpawnError instanceof Error ? onSpawnError : new Error(String(onSpawnError));
+    process.nextTick(() => proc.emit("error", error));
+    return proc;
+  }
 
   const inSocket: Socket = connect(inName);
   const outSocket: Socket = connect(outName);
   const errSocket: Socket = connect(errName);
-  // Ignore unsolicited socket errors after the child ends or is terminated.
-  inSocket.on("error", () => {});
-  outSocket.on("error", () => {});
-  errSocket.on("error", () => {});
+
+  const failBeforeResume = (err: Error) => {
+    if (failedStart || exited) return;
+    failedStart = true;
+    exited = true;
+    killed = true;
+    exitCode = null;
+    signalCode = "SIGTERM";
+    clearInterval(poll);
+    options.signal?.removeEventListener("abort", onAbort);
+    k32.terminateProcess(hProcess, 1);
+    closeThread();
+    closePipes();
+    closeProcess();
+    inSocket.destroy();
+    outSocket.destroy();
+    errSocket.destroy();
+    process.nextTick(() => emitter.emit("error", err));
+  };
 
   let connected = 0;
+  const onSocketError = (err: Error) => {
+    if (connected < 3 && !exited) failBeforeResume(err);
+    // Ignore unsolicited socket errors once the client has started or ended.
+  };
+  inSocket.on("error", onSocketError);
+  outSocket.on("error", onSocketError);
+  errSocket.on("error", onSocketError);
+
   const onSocketConnect = () => {
     connected++;
-    if (connected < 3 || exited) return;
+    if (connected < 3 || exited || failedStart) return;
     if (!threadClosed) {
       k32.resumeThread(hThread);
       closeThread();
@@ -359,7 +435,7 @@ export function spawnWindowsHidden(options: WindowsHiddenSpawnOptions): WindowsH
   errSocket.once("connect", onSocketConnect);
 
   const exitBuf = Buffer.alloc(4);
-  const finish = (code: number) => {
+  const finish = (code: number, defer = false) => {
     if (exited) return;
     exited = true;
     clearInterval(poll);
@@ -374,56 +450,52 @@ export function spawnWindowsHidden(options: WindowsHiddenSpawnOptions): WindowsH
       exitCode = code;
       signalCode = null;
     }
-    emitter.emit("exit", exitCode, signalCode);
-  };
-
-  const checkExit = () => {
-    if (exited || processClosed) return;
-    if (k32.getExitCodeProcess(hProcess, exitBuf)) {
-      const code = exitBuf.readUInt32LE(0);
-      if (code !== STILL_ACTIVE) finish(code);
+    if (defer) {
+      process.nextTick(() => emitter.emit("exit", exitCode, signalCode));
+    } else {
+      emitter.emit("exit", exitCode, signalCode);
     }
   };
 
-  const poll = setInterval(checkExit, EXIT_POLL_MS);
-  poll.unref();
-  outSocket.once("close", checkExit);
+  const checkExit = (defer = false) => {
+    if (exited || processClosed) return;
+    if (k32.getExitCodeProcess(hProcess, exitBuf)) {
+      const code = exitBuf.readUInt32LE(0);
+      if (code !== STILL_ACTIVE) finish(code, defer);
+    }
+  };
 
-  const kill = (_signal?: NodeJS.Signals | number): boolean => {
+  const poll = setInterval(() => checkExit(false), EXIT_POLL_MS);
+  poll.unref();
+  outSocket.once("close", () => checkExit(false));
+
+  const kill = (_signal?: NodeJS.Signals | number, defer = false): boolean => {
     if (exited || processClosed) return false;
     killed = true;
     const terminated = k32.terminateProcess(hProcess, 1) !== 0;
     closeThread();
     closePipes();
     inSocket.destroy();
-    checkExit();
+    checkExit(defer);
     return terminated;
   };
 
   const onAbort = () => {
-    kill("SIGTERM");
+    kill("SIGTERM", false);
   };
   if (options.signal) {
-    if (options.signal.aborted) onAbort();
+    if (options.signal.aborted) kill("SIGTERM", true);
     else options.signal.addEventListener("abort", onAbort, { once: true });
   }
 
-  return Object.assign(emitter, {
-    get pid() {
-      return pid;
-    },
-    stdin: inSocket as Writable,
-    stdout: outSocket as Readable,
-    stderr: errSocket as Readable,
-    get killed() {
-      return killed;
-    },
-    get exitCode() {
-      return exitCode;
-    },
-    get signalCode() {
-      return signalCode;
-    },
-    kill,
-  });
+  return Object.defineProperties(emitter, {
+    pid: { get: () => pid, enumerable: true },
+    stdin: { value: inSocket as Writable, enumerable: true },
+    stdout: { value: outSocket as Readable, enumerable: true },
+    stderr: { value: errSocket as Readable, enumerable: true },
+    killed: { get: () => killed, enumerable: true },
+    exitCode: { get: () => exitCode, enumerable: true },
+    signalCode: { get: () => signalCode, enumerable: true },
+    kill: { value: (signal?: NodeJS.Signals | number) => kill(signal, false), enumerable: true },
+  }) as WindowsHiddenProcess;
 }

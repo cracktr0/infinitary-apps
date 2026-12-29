@@ -422,7 +422,6 @@ describe.skipIf(!windows)("the Windows reading of programs", () => {
     const clientScript = join(dir, "client.js");
     const childScript = join(dir, "child.js");
     const readyFile = join(dir, "ready.json");
-    const clientPidFile = join(dir, "client.pid");
     const childFile = join(dir, "child.pid");
     writeFileSync(
       childScript,
@@ -433,8 +432,7 @@ describe.skipIf(!windows)("the Windows reading of programs", () => {
     // command survives when the client is killed.
     writeFileSync(
       clientScript,
-      `require("node:fs").writeFileSync(${JSON.stringify(clientPidFile)}, String(process.pid));
-process.stdin.once("data", () => { require("node:child_process").spawn(process.execPath, [${JSON.stringify(childScript)}], { detached: true, stdio: "ignore", windowsHide: true }); setInterval(() => {}, 1000); });`,
+      `process.stdin.once("data", () => { require("node:child_process").spawn(process.execPath, [${JSON.stringify(childScript)}], { detached: true, stdio: "ignore", windowsHide: true }); setInterval(() => {}, 1000); });`,
     );
     const appPath = await bundleStandInApp(
       dir,
@@ -443,64 +441,53 @@ import { claudeClientSpawn } from ${JSON.stringify(resolve(__dirname, "../claude
 import { leadShellGroup, ShellGroups } from ${JSON.stringify(resolve(__dirname, "./shellGroups.ts"))};
 import { windowsJobs } from ${JSON.stringify(resolve(__dirname, "./windowsProcesses.ts"))};
 const readyFile = process.argv[2] ?? "";
-const clientPidFile = process.argv[3] ?? "";
-const childFile = process.argv[4] ?? "";
-const clientScript = process.argv[5] ?? "";
+const childFile = process.argv[3] ?? "";
+const clientScript = process.argv[4] ?? "";
 const shells = new ShellGroups();
 const spawnClient = claudeClientSpawn({
   lead: (pid) => leadShellGroup(shells, "task", pid),
 });
 const controller = new AbortController();
-const launcher = spawnClient({
+const client = spawnClient({
   command: process.execPath,
   args: [clientScript],
   cwd: process.cwd(),
   env: process.env,
   signal: controller.signal,
 });
-const launcherPid = launcher.pid ?? 0;
-const birth = shells.of(launcherPid)?.started ?? "";
-launcher.stdin?.write("go\\n");
+const clientPid = client.pid ?? 0;
+const birth = shells.of(clientPid)?.started ?? "";
+client.stdin?.write("go\\n");
 const poll = setInterval(() => {
-  if (!existsSync(clientPidFile) || !existsSync(childFile)) return;
+  if (!existsSync(childFile)) return;
   clearInterval(poll);
-  const clientPid = Number(readFileSync(clientPidFile, "utf8").trim());
   const childPid = Number(readFileSync(childFile, "utf8").trim());
-  windowsJobs.adopt(launcherPid, birth);
-  writeFileSync(readyFile, JSON.stringify({ launcherPid, clientPid, childPid, birth }));
+  windowsJobs.adopt(clientPid, birth);
+  writeFileSync(readyFile, JSON.stringify({ clientPid, childPid, birth }));
 }, 50);
 setInterval(() => {}, 1000);
 `,
     );
-    const app = spawn(
-      process.execPath,
-      [appPath, readyFile, clientPidFile, childFile, clientScript],
-      {
-        cwd: dir,
-        env: hostEnv(),
-        stdio: "ignore",
-        windowsHide: true,
-      },
-    );
+    const app = spawn(process.execPath, [appPath, readyFile, childFile, clientScript], {
+      cwd: dir,
+      env: hostEnv(),
+      stdio: "ignore",
+      windowsHide: true,
+    });
     children.push(app);
-    let launcherPid = 0;
     let clientPid = 0;
     let childPid = 0;
     try {
       await expect.poll(() => existsSync(readyFile), { timeout: 15_000 }).toBe(true);
       const ready = JSON.parse(readFileSync(readyFile, "utf8")) as {
-        launcherPid: number;
         clientPid: number;
         childPid: number;
         birth: string;
       };
-      launcherPid = ready.launcherPid;
       clientPid = ready.clientPid;
       childPid = ready.childPid;
-      expect(launcherPid).toBeGreaterThan(0);
       expect(clientPid).toBeGreaterThan(0);
       expect(childPid).toBeGreaterThan(0);
-      expect(alive(launcherPid)).toBe(true);
       expect(alive(clientPid)).toBe(true);
       expect(alive(childPid)).toBe(true);
 
@@ -509,17 +496,15 @@ setInterval(() => {}, 1000);
       await appExited;
 
       // The app-owned kill-on-close job ends the client promptly.
-      await expect.poll(() => alive(launcherPid), { timeout: 5_000 }).toBe(false);
       await expect.poll(() => alive(clientPid), { timeout: 5_000 }).toBe(false);
       // Silent breakaway kept the client's child out of the kill job and in the task job.
       expect(alive(childPid)).toBe(true);
       const reopened = new WindowsJobs();
-      expect(reopened.adopt(launcherPid, ready.birth)).toBe(true);
-      expect(reopened.members()?.get(launcherPid)).toContain(childPid);
+      expect(reopened.adopt(clientPid, ready.birth)).toBe(true);
+      expect(reopened.members()?.get(clientPid)).toContain(childPid);
     } finally {
       if (childPid && alive(childPid)) process.kill(childPid);
       if (clientPid && alive(clientPid)) process.kill(clientPid);
-      if (launcherPid && alive(launcherPid)) process.kill(launcherPid);
     }
   });
 
@@ -530,7 +515,8 @@ setInterval(() => {}, 1000);
     const clientScript = join(dir, "client.js");
     // Start the console probe without `windowsHide`, as an older Claude Code
     // binary does for helper commands: it must inherit a hidden console from
-    // the launcher instead of flashing a visible terminal window.
+    // `CreateProcessW` (`CREATE_NO_WINDOW`) instead of flashing a visible
+    // terminal window.
     writeFileSync(
       clientScript,
       `require("node:child_process").spawn(process.execPath, [${JSON.stringify(join(dir, "probe.js"))}, ${JSON.stringify(probeOut)}], { stdio: "ignore" });
@@ -575,6 +561,27 @@ setInterval(() => {}, 1000);
       );
       expect(missing.pid).toBeUndefined();
       expect(missingErr.code).toBe("ENOENT");
+
+      // Live exit state: normal exit updates exitCode (0), killed (false), signalCode (null).
+      const quick = spawnClient({
+        command: process.execPath,
+        args: ["-e", "process.exit(0)"],
+        cwd: dir,
+        env: hostEnv(),
+        signal: new AbortController().signal,
+      }) as ChildProcess;
+      await once(quick, "exit");
+      expect(quick.exitCode).toBe(0);
+      expect(quick.killed).toBe(false);
+      expect(quick.signalCode).toBeNull();
+
+      // Live exit state: kill() updates killed (true), exitCode (null), signalCode ("SIGTERM").
+      const killedExit = once(child, "exit");
+      child.kill();
+      await killedExit;
+      expect(child.killed).toBe(true);
+      expect(child.exitCode).toBeNull();
+      expect(child.signalCode).toBe("SIGTERM");
     } finally {
       child.kill();
       if (probePid && alive(probePid)) process.kill(probePid);
