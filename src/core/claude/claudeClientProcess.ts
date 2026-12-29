@@ -1,6 +1,11 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import { processRoots } from "../placed/processRoots";
+import {
+  spawnWindowsHidden,
+  type WindowsHiddenProcess,
+  type WindowsHiddenSpawnOptions,
+} from "../placed/windowsHiddenSpawn";
 import { hostPlatform } from "../platform";
 import { asTaskProgram } from "../taskPrograms";
 
@@ -28,7 +33,7 @@ export class ClaudeClientExit {
   private refused: string | undefined;
 
   /** Watches a client the hook spawned until it exits. */
-  watch(child: ChildProcess): void {
+  watch(child: Pick<ChildProcess, "pid" | "once">): void {
     const exited = new Promise<void>((resolve) => {
       child.once("exit", () => resolve());
       // A client that never started has nothing to wait for.
@@ -62,27 +67,6 @@ export class ClaudeClientExit {
 const CLAUDE_CLIENT_LABEL = "Claude Code";
 
 /**
- * Windows: `detached: true` passes `DETACHED_PROCESS`, which causes Windows to
- * ignore `CREATE_NO_WINDOW` (`windowsHide: true`), leaving the client with no
- * console so any console program it starts plainly flashes a visible window.
- * Starting this tiny launcher detached keeps it outside Node's own job so it
- * can join the crew and task jobs, and having it spawn the client with
- * `windowsHide: true` (without `detached`) gives the client a hidden console
- * while its own libuv kill-on-close job (with silent breakaway) ends the client
- * when the launcher ends without ending commands the client started.
- */
-// i18n-exempt: inline Node launcher script, never shown to a person.
-const WINDOWS_HIDDEN_CLIENT_LAUNCHER = [
-  "const [mode, file, ...args] = process.argv.slice(1);",
-  "const env = { ...process.env };",
-  'if (mode === "d") delete env.ELECTRON_RUN_AS_NODE;',
-  "else env.ELECTRON_RUN_AS_NODE = mode.slice(2);",
-  'const child = require("node:child_process").spawn(file, args, { stdio: "inherit", windowsHide: true, env });',
-  'child.once("exit", (code, signal) => process.exit(code ?? (signal ? 1 : 0)));',
-  'child.once("error", (err) => { process.stderr.write(String(err) + "\\n"); process.exit(127); });',
-].join("");
-
-/**
  * The hook: the executable, arguments, already-filtered environment and late
  * abort signal the SDK names, unchanged, on piped streams without a terminal.
  * The client's stderr goes to the host log. With an owner, the process started
@@ -96,7 +80,10 @@ export function claudeClientSpawn(input: {
   owner?: string;
   exit?: ClaudeClientExit;
   /** Called with the client's process number as soon as it is spawned (`TaskShell.lead`). */
-  lead?: (pid: number) => (() => void) | void;
+  lead?: (pid: number) => (() => void) | undefined;
+  /** Tests only: override the platform check and native Windows hidden spawner. */
+  platform?: NodeJS.Platform;
+  windowsSpawn?: (options: WindowsHiddenSpawnOptions) => WindowsHiddenProcess;
 }): NonNullable<Options["spawnClaudeCodeProcess"]> {
   return (options) => {
     const command =
@@ -106,47 +93,46 @@ export function claudeClientSpawn(input: {
             label: CLAUDE_CLIENT_LABEL,
           })
         : { file: options.command, args: options.args };
-    const detached = input.lead !== undefined;
-    const hideDetachedConsole = detached && hostPlatform() === "win32";
-    const priorRunAsNode = options.env?.ELECTRON_RUN_AS_NODE;
-    const spawnFile = hideDetachedConsole ? process.execPath : command.file;
-    const spawnArgs = hideDetachedConsole
-      ? [
-          "-e",
-          WINDOWS_HIDDEN_CLIENT_LAUNCHER,
-          priorRunAsNode === undefined ? "d" : `v:${priorRunAsNode}`,
-          command.file,
-          ...command.args,
-        ]
-      : command.args;
-    const spawnEnv = hideDetachedConsole
-      ? { ...options.env, ELECTRON_RUN_AS_NODE: "1" }
-      : options.env;
-    const child = spawn(spawnFile, spawnArgs, {
-      cwd: options.cwd,
-      // The SDK received the session’s already-filtered hostEnv; do not re-add ambient switches or credentials.
-      env: spawnEnv,
-      signal: options.signal,
-      windowsHide: true,
-      // Node keeps a child it did not detach in a Windows job of its own, and
-      // such a program cannot join the crew job once that holds a detached task
-      // shell, so a client that leads one starts outside it. `lead` then nests
-      // an app-owned kill-on-close job (`endWithApp`) so the client still ends
-      // when the app closes or crashes while its commands stay in the task job.
-      detached,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
+    const platform = input.platform ?? hostPlatform();
+    const useWindowsHidden = input.lead !== undefined && platform === "win32";
+    let releaseLead: (() => void) | undefined;
+    const child: ChildProcess | WindowsHiddenProcess = useWindowsHidden
+      ? (input.windowsSpawn ?? spawnWindowsHidden)({
+          command: command.file,
+          args: command.args,
+          cwd: options.cwd,
+          // The SDK received the session’s already-filtered hostEnv; do not re-add ambient switches or credentials.
+          env: options.env,
+          signal: options.signal,
+          // Called synchronously while the new Windows process is suspended,
+          // before its first instruction runs, so it joins the crew, task, and
+          // endWithApp jobs immediately with a hidden console (`CREATE_NO_WINDOW`).
+          onSpawn: (pid) => {
+            releaseLead = input.lead?.(pid);
+          },
+        })
+      : spawn(command.file, command.args, {
+          cwd: options.cwd,
+          // The SDK received the session’s already-filtered hostEnv; do not re-add ambient switches or credentials.
+          env: options.env,
+          signal: options.signal,
+          windowsHide: true,
+          detached: input.lead !== undefined,
+          stdio: ["pipe", "pipe", "pipe"],
+        });
     input.exit?.watch(child);
-    // In the same turn as the spawn, before the client has run far enough to
-    // start a program of its own.
-    const releaseLead = child.pid ? input.lead?.(child.pid) : undefined;
+    if (!useWindowsHidden && child.pid) {
+      // In the same turn as the spawn, before the client has run far enough to
+      // start a program of its own.
+      releaseLead = input.lead?.(child.pid);
+    }
     if (releaseLead) child.once("exit", releaseLead);
     if (input.owner !== undefined && child.pid) {
       const release = processRoots.add(child.pid, input.owner, "session");
       child.once("exit", release);
     }
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (data: string) => input.stderr?.(data));
+    child.stderr?.setEncoding("utf8");
+    child.stderr?.on("data", (data: string) => input.stderr?.(data));
     return child;
   };
 }

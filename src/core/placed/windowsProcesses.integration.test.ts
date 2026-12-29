@@ -508,11 +508,10 @@ setInterval(() => {}, 1000);
       app.kill();
       await appExited;
 
-      // The app-owned kill-on-close job ends the detached launcher, whose own
-      // kill-on-close job ends the client promptly.
+      // The app-owned kill-on-close job ends the client promptly.
       await expect.poll(() => alive(launcherPid), { timeout: 5_000 }).toBe(false);
       await expect.poll(() => alive(clientPid), { timeout: 5_000 }).toBe(false);
-      // Silent breakaway kept the client's child out of the kill jobs and in the task job.
+      // Silent breakaway kept the client's child out of the kill job and in the task job.
       expect(alive(childPid)).toBe(true);
       const reopened = new WindowsJobs();
       expect(reopened.adopt(launcherPid, ready.birth)).toBe(true);
@@ -562,6 +561,20 @@ setInterval(() => {}, 1000);
       expect(probe.visible).toBe(false);
       expect(child.pid).toBeGreaterThan(0);
       expect(windowsJobs.members()?.get(child.pid ?? 0)).toContain(probePid);
+
+      // A missing executable must still report ENOENT with no pid.
+      const missing = spawnClient({
+        command: join(dir, "no-such-client.exe"),
+        args: [],
+        cwd: dir,
+        env: hostEnv(),
+        signal: new AbortController().signal,
+      }) as ChildProcess;
+      const missingErr = await new Promise<NodeJS.ErrnoException>((resolve) =>
+        missing.once("error", (err) => resolve(err as NodeJS.ErrnoException)),
+      );
+      expect(missing.pid).toBeUndefined();
+      expect(missingErr.code).toBe("ENOENT");
     } finally {
       child.kill();
       if (probePid && alive(probePid)) process.kill(probePid);

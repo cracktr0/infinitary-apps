@@ -258,7 +258,7 @@ export type TaskShell = {
    * (docs/axi-commands.md, "Never the crew's"). Returns an optional cleanup
    * callback invoked when the client exits.
    */
-  lead?: (pid: number) => (() => void) | void;
+  lead?: (pid: number) => (() => void) | undefined;
 };
 
 export type InsideFiles = {
