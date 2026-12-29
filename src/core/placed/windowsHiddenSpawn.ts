@@ -109,19 +109,21 @@ export function buildWindowsCommandLine(command: string, args: readonly string[]
 
 /**
  * Builds a sorted UTF-16LE `KEY=VALUE\0...\0\0` environment block for
- * `CreateProcessW`, deduplicating names case-insensitively with the same winner
- * as Node's `child_process.spawn` on Windows (`PATH` over `Path`, otherwise
- * later entries win).
+ * `CreateProcessW`, matching Node's `child_process.spawn` on Windows: sort
+ * defined keys with default code-unit order and keep the first entry per
+ * case-insensitive name (so `PATH` beats `Path` and `FOO` beats `Foo`), then
+ * sort the surviving entries case-insensitively as `CREATE_UNICODE_ENVIRONMENT`
+ * expects.
  */
 export function buildWindowsEnvBlock(env: NodeJS.ProcessEnv | undefined): Buffer | null {
   if (!env) return null;
+  const sorted = Object.entries(env)
+    .filter((pair): pair is [string, string] => pair[1] !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   const deduped = new Map<string, [string, string]>();
-  for (const [key, value] of Object.entries(env)) {
-    if (value === undefined) continue;
-    const upper = key.toUpperCase();
-    // Exact `PATH` always beats another casing such as inherited `Path`.
-    if (upper === "PATH" && key !== "PATH" && deduped.get(upper)?.[0] === "PATH") continue;
-    deduped.set(upper, [key, value]);
+  for (const entry of sorted) {
+    const upper = entry[0].toUpperCase();
+    if (!deduped.has(upper)) deduped.set(upper, entry);
   }
   const entries = [...deduped.values()].sort(([a], [b]) =>
     a.toUpperCase() < b.toUpperCase() ? -1 : a.toUpperCase() > b.toUpperCase() ? 1 : 0,
@@ -221,6 +223,8 @@ export type WindowsHiddenSpawnOptions = {
   signal?: AbortSignal;
   /** Runs synchronously after `CreateProcessW` while the new process is suspended. */
   onSpawn?: (pid: number) => void;
+  /** Tests only: override named-pipe socket connection. */
+  connectPipe?: (name: string) => Socket;
 };
 
 /**
@@ -384,16 +388,20 @@ export function spawnWindowsHidden(options: WindowsHiddenSpawnOptions): WindowsH
       kill: { value: () => false, enumerable: true },
     }) as WindowsHiddenProcess;
     const error = onSpawnError instanceof Error ? onSpawnError : new Error(String(onSpawnError));
-    process.nextTick(() => proc.emit("error", error));
+    process.nextTick(() => {
+      proc.emit("error", error);
+      proc.emit("exit", null, "SIGTERM");
+    });
     return proc;
   }
 
-  const inSocket: Socket = connect(inName);
-  const outSocket: Socket = connect(outName);
-  const errSocket: Socket = connect(errName);
+  const openSocket = options.connectPipe ?? connect;
+  const inSocket: Socket = openSocket(inName);
+  const outSocket: Socket = openSocket(outName);
+  const errSocket: Socket = openSocket(errName);
 
   const failBeforeResume = (err: Error) => {
-    if (failedStart || exited) return;
+    if (failedStart || exited || killed) return;
     failedStart = true;
     exited = true;
     killed = true;
@@ -408,13 +416,16 @@ export function spawnWindowsHidden(options: WindowsHiddenSpawnOptions): WindowsH
     inSocket.destroy();
     outSocket.destroy();
     errSocket.destroy();
-    process.nextTick(() => emitter.emit("error", err));
+    process.nextTick(() => {
+      emitter.emit("error", err);
+      emitter.emit("exit", null, "SIGTERM");
+    });
   };
 
   let connected = 0;
   const onSocketError = (err: Error) => {
-    if (connected < 3 && !exited) failBeforeResume(err);
-    // Ignore unsolicited socket errors once the client has started or ended.
+    if (connected < 3 && !exited && !killed) failBeforeResume(err);
+    // Ignore unsolicited socket errors once the client has started, been killed, or ended.
   };
   inSocket.on("error", onSocketError);
   outSocket.on("error", onSocketError);

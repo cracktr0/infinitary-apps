@@ -188,5 +188,11 @@ describe("windowsHiddenSpawn helpers", () => {
       Path: "C:\\OldDesktop",
     });
     expect(pathFirst?.toString("utf16le")).toBe("PATH=C:\\TaskBin;C:\\New\0\0");
+
+    const otherCase = buildWindowsEnvBlock({
+      Foo: "later",
+      FOO: "first",
+    });
+    expect(otherCase?.toString("utf16le")).toBe("FOO=first\0\0");
   });
 });

@@ -4,6 +4,7 @@ import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer, type Server, type Socket } from "node:net";
 import { basename, join, resolve } from "node:path";
+import { PassThrough } from "node:stream";
 import { pathToFileURL } from "node:url";
 import type { ResourceObservation } from "@shared/resources";
 import { build } from "vite";
@@ -13,7 +14,7 @@ import { readLoadJournal } from "../../../tests/helpers/loadJournal";
 import { scratchDir } from "../../../tests/helpers/scratchDirs";
 import { verifyPowerShellTaskCommands } from "../../../tests/windows/powershellAxiCheck";
 import { AxiChannel } from "../axi/channel";
-import { claudeClientSpawn } from "../claude/claudeClientProcess";
+import { ClaudeClientExit, claudeClientSpawn } from "../claude/claudeClientProcess";
 import { hostEnv } from "../hostEnv";
 import { JobManager } from "../jobs/jobManager";
 import { windowsBash } from "../pi/windowsBash";
@@ -23,6 +24,7 @@ import { LoadLine } from "./loadLine";
 import { loopbackCaller } from "./loopbackCaller";
 import { descendsFrom, readProcesses } from "./processResources";
 import { leadShellGroup, ShellGroups } from "./shellGroups";
+import { spawnWindowsHidden } from "./windowsHiddenSpawn";
 import {
   readWindowsImages,
   readWindowsLoopbackOwners,
@@ -582,6 +584,44 @@ setInterval(() => {}, 1000);
       expect(child.killed).toBe(true);
       expect(child.exitCode).toBeNull();
       expect(child.signalCode).toBe("SIGTERM");
+
+      // A throwing onSpawn and a failed pipe connection must both emit error
+      // and exit so ClaudeClientExit.running() settles instead of waiting forever.
+      const throwExit = new ClaudeClientExit();
+      const throwProc = spawnWindowsHidden({
+        command: process.execPath,
+        args: ["-e", "setInterval(() => {}, 1000)"],
+        cwd: dir,
+        env: hostEnv(),
+        onSpawn: () => {
+          throw new Error("job step failed");
+        },
+      });
+      throwExit.watch(throwProc);
+      const throwErr = await new Promise<Error>((resolve) =>
+        throwProc.once("error", (err) => resolve(err as Error)),
+      );
+      await throwExit.running();
+      expect(throwErr.message).toContain("job step failed");
+
+      const pipeExit = new ClaudeClientExit();
+      const pipeProc = spawnWindowsHidden({
+        command: process.execPath,
+        args: ["-e", "setInterval(() => {}, 1000)"],
+        cwd: dir,
+        env: hostEnv(),
+        connectPipe: () => {
+          const broken = new PassThrough() as unknown as import("node:net").Socket;
+          process.nextTick(() => broken.emit("error", new Error("pipe connect refused")));
+          return broken;
+        },
+      });
+      pipeExit.watch(pipeProc);
+      const pipeErr = await new Promise<Error>((resolve) =>
+        pipeProc.once("error", (err) => resolve(err as Error)),
+      );
+      await pipeExit.running();
+      expect(pipeErr.message).toContain("pipe connect refused");
     } finally {
       child.kill();
       if (probePid && alive(probePid)) process.kill(probePid);
