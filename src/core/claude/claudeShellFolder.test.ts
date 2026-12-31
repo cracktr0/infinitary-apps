@@ -7,7 +7,7 @@ import { mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { scratchDir } from "../../../tests/helpers/scratchDirs";
-import { emptyShellInput, folderToRestore } from "./claudeShellFolder";
+import { emptyShellInput, folderToRestore, stripEmptyShellInput } from "./claudeShellFolder";
 
 it("goes back to a folder inside the working copy, never to one beside it", () => {
   const root = realpathSync(scratchDir("infinitary-shell-folder-"));
@@ -38,4 +38,41 @@ it("adds exec </dev/null only to Bash commands that contain <", async () => {
       },
     });
   }
+});
+
+it("unsets gateway keys on every Bash command when unsetGatewayKeys is set and strips both prefixes", async () => {
+  const hook = emptyShellInput({ unsetGatewayKeys: true });
+  const signal = new AbortController().signal;
+  const run = (command: string) =>
+    hook({ tool_name: "Bash", tool_input: { command } } as never, undefined, { signal });
+
+  expect(await run("env")).toEqual({
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      updatedInput: { command: "unset ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY\nenv" },
+    },
+  });
+  expect(await run("cat <<'EOF'\nhello\nEOF")).toEqual({
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      updatedInput: {
+        command:
+          "unset ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY\nexec </dev/null\ncat <<'EOF'\nhello\nEOF",
+      },
+    },
+  });
+
+  expect(
+    stripEmptyShellInput({ command: "unset ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY\nenv" }),
+  ).toEqual({ command: "env" });
+  expect(
+    stripEmptyShellInput({
+      command: "unset ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY\nexec </dev/null\nwc -l < a.txt",
+    }),
+  ).toEqual({ command: "wc -l < a.txt" });
+  expect(stripEmptyShellInput({ command: "exec </dev/null\nwc -l < a.txt" })).toEqual({
+    command: "wc -l < a.txt",
+  });
+  const untouched = { command: "git status" };
+  expect(stripEmptyShellInput(untouched)).toBe(untouched);
 });

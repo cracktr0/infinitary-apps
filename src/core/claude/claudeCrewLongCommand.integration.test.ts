@@ -207,4 +207,101 @@ describe.skipIf(process.platform !== "win32")("a Claude crewmate's long command 
       channel.close();
     }
   });
+
+  // INA-24: on Windows without CLAUDE_CODE_SHELL_PREFIX, a gateway's own fixed key
+  // handed to the client must still be unset before each Bash command runs.
+  it("runs a Bash command without a gateway's own key in its environment", async () => {
+    const gatewayApi = await startStubApi();
+    const home = scratchDir("infinitary-claude-gateway-key-");
+    const client = resolveClaudeExecutable();
+    const cwd = join(home, "worktrees", "task-gateway-key");
+    mkdirSync(cwd, { recursive: true });
+    const paths = appPathsFor(join(home, "app"));
+    const temp = crewmateTempDir(paths, "task-gateway-key");
+    mkdirSync(temp, { recursive: true });
+
+    const gatewayToken = "made-up-gateway-token-2715";
+    const gatewayKey = "made-up-gateway-api-key-2715";
+    gatewayApi.answer((request, res) => {
+      if (request.n === 1) {
+        beginAnthropicStream(res, 42, request.n);
+        writeAnthropicToolUse(res, 0, { id: "toolu_env", name: "Bash", args: { command: "env" } });
+        finishAnthropicStream(res, "tool_use", 7);
+        return;
+      }
+      return answerText(request, res, "Aye.");
+    });
+
+    const system = ["SystemRoot", "ComSpec", "PATHEXT", "ProgramFiles", "TEMP", "TMP"];
+    const env = {
+      ...Object.fromEntries(system.map((name) => [name, process.env[name] ?? ""])),
+      PATH: process.env.PATH ?? "",
+      HOME: home,
+      USERPROFILE: home,
+      GATEWAY_CHECK_KEPT: "kept-2715",
+      ...(client ? { INFINITARY_CLAUDE_CLI: client } : {}),
+    };
+    const stores: SessionRecordStore[] = [];
+    const factory = createClaudeSessionFactory({
+      configDir: join(home, ".claude"),
+      env: () => env,
+      accessSettings: async () => ({
+        env: {
+          ANTHROPIC_BASE_URL: gatewayApi.url,
+          ANTHROPIC_AUTH_TOKEN: gatewayToken,
+          ANTHROPIC_API_KEY: gatewayKey,
+        },
+      }),
+      query: ({ prompt, options }) =>
+        query({
+          prompt,
+          options: {
+            ...options,
+            env: {
+              ...options.env,
+              HOME: home,
+              USERPROFILE: home,
+              CLAUDE_CODE_MAX_RETRIES: "0",
+              CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+              DISABLE_AUTOUPDATER: "1",
+            },
+          },
+        }),
+      clock: { now: () => Date.now(), register: () => () => {} },
+      log: () => {},
+      records: (dir) => {
+        const store = new SessionRecordStore(dir);
+        stores.push(store);
+        return store;
+      },
+    });
+    const spec = crewmateSessionSpec(
+      paths,
+      {
+        ...crewmateToolDelegate(),
+        taskId: "task-gateway-key",
+        machineId: LOCAL_MACHINE_ID,
+        cwd,
+        tempDir: temp,
+        model: { provider: CLAUDE_MODEL_PROVIDER, id: "claude-haiku-4-5" },
+      },
+      { backend: "claude", accountId: "acct_claude_gateway_key" },
+    );
+    try {
+      const session = await factory.open(spec);
+      try {
+        await session.prompt("Run env.");
+        const results = JSON.stringify(gatewayApi.requests[1]?.body.messages);
+        expect(results).toContain("GATEWAY_CHECK_KEPT=kept-2715");
+        expect(results).not.toContain(gatewayToken);
+        expect(results).not.toContain(gatewayKey);
+      } finally {
+        session.dispose();
+        await session.closed();
+        await Promise.all(stores.map((store) => store.flushed()));
+      }
+    } finally {
+      await gatewayApi.close();
+    }
+  });
 });

@@ -156,6 +156,32 @@ describe("canUseTool", () => {
       held: true,
       input: JSON.stringify({ command: "curl https://example.com < body.json" }),
     });
+
+    const gatewayRewrite = emptyShellInput({ unsetGatewayKeys: true });
+    const rewriteWithKey = async (command: string) => {
+      const out = await gatewayRewrite(pre("Bash", { command }) as never, "u6", { signal });
+      return (out as { hookSpecificOutput: { updatedInput: Record<string, unknown> } })
+        .hookSpecificOutput.updatedInput;
+    };
+    const keyAppCommand = await rewriteWithKey("infinitary-task-axi report --summary ok");
+    const keyAppResult = await appGate.canUseTool("Bash", keyAppCommand, {
+      signal,
+      toolUseID: "u6",
+    } as never);
+    expect(keyAppResult).toEqual({ behavior: "allow", updatedInput: keyAppCommand });
+    expect(appAsked).toEqual([]);
+
+    const keyOrdinaryCommand = await rewriteWithKey("curl https://example.com");
+    const keyGate = gate("full", "default");
+    const keyOrdinaryResult = await keyGate.canUseTool("Bash", keyOrdinaryCommand, {
+      signal,
+      toolUseID: "u7",
+    } as never);
+    expect(keyOrdinaryResult).toEqual({ behavior: "deny", message: "stopped by the gate" });
+    expect(keyGate.asked[0]).toMatchObject({
+      held: true,
+      input: JSON.stringify({ command: "curl https://example.com" }),
+    });
   });
 });
 

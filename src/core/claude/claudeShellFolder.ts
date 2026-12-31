@@ -104,42 +104,56 @@ export function shellFolderRestore(folder: string): HookCallback {
   };
 }
 
-// i18n-exempt: shell command prefix, never shown to a person
+// i18n-exempt: shell command prefixes, never shown to a person
 const EMPTY_SHELL_INPUT_PREFIX = "exec </dev/null\n";
+const UNSET_GATEWAY_KEYS_PREFIX = "unset ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY\n";
 
 /**
  * Windows: Claude crewmate shell commands run without `infinitary-crew-shell`
- * (issue 2715), so this PreToolUse hook restores the empty input that script
- * gives commands on macOS and Linux. On Windows the client leaves a command's
- * input open only when the command contains `<` (a heredoc, here-string, or
- * input redirection), so only those commands get `exec </dev/null` prepended;
- * commands without `<` stay untouched so the client's own permission check
- * still recognizes harmless read-only commands.
+ * (issue 2715), so this PreToolUse hook restores two guards that script gives
+ * commands on macOS and Linux:
+ * - When the session carries a gateway key (`unsetGatewayKeys`), it unsets
+ *   `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_API_KEY` before each Bash command.
+ *   Sessions without a gateway key skip this so plain commands stay untouched
+ *   for the client's own permission check.
+ * - On Windows the client leaves a command's input open only when the command
+ *   contains `<` (a heredoc, here-string, or input redirection), so only those
+ *   commands get `exec </dev/null` prepended.
  */
-export function emptyShellInput(): HookCallback {
+export function emptyShellInput(options?: { unsetGatewayKeys?: boolean }): HookCallback {
+  const unsetGatewayKeys = options?.unsetGatewayKeys === true;
   return async (input) => {
     const call = input as { tool_name?: unknown; tool_input?: Record<string, unknown> };
     const command = call.tool_input?.command;
-    if (call.tool_name !== "Bash" || typeof command !== "string" || !command.includes("<")) {
-      return {};
-    }
+    if (call.tool_name !== "Bash" || typeof command !== "string") return {};
+    const prefix =
+      (unsetGatewayKeys ? UNSET_GATEWAY_KEYS_PREFIX : "") +
+      (command.includes("<") ? EMPTY_SHELL_INPUT_PREFIX : "");
+    if (!prefix) return {};
     return {
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
-        updatedInput: { ...call.tool_input, command: `${EMPTY_SHELL_INPUT_PREFIX}${command}` },
+        updatedInput: { ...call.tool_input, command: `${prefix}${command}` },
       },
     };
   };
 }
 
 /**
- * Strips the leading `exec </dev/null\n` added by `emptyShellInput` so
+ * Strips the leading shell guard lines added by `emptyShellInput` so
  * permission checks, consent cards, and PostToolUse hooks judge and display
  * the model's original command while the client still executes the rewritten
  * input.
  */
 export function stripEmptyShellInput(input: Record<string, unknown>): Record<string, unknown> {
-  const command = input.command;
-  if (typeof command !== "string" || !command.startsWith(EMPTY_SHELL_INPUT_PREFIX)) return input;
-  return { ...input, command: command.slice(EMPTY_SHELL_INPUT_PREFIX.length) };
+  const raw = input.command;
+  if (typeof raw !== "string") return input;
+  let command = raw;
+  if (command.startsWith(UNSET_GATEWAY_KEYS_PREFIX)) {
+    command = command.slice(UNSET_GATEWAY_KEYS_PREFIX.length);
+  }
+  if (command.startsWith(EMPTY_SHELL_INPUT_PREFIX)) {
+    command = command.slice(EMPTY_SHELL_INPUT_PREFIX.length);
+  }
+  return command === raw ? input : { ...input, command };
 }

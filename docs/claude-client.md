@@ -50,6 +50,11 @@ The program also takes the person's token command and a gateway's own key (`ANTH
 since only the client needs them ("Access a company set up");
 with a prefix of the person's own,
 they stay in.
+On Windows,
+where non-container sessions set no prefix,
+the session's `PreToolUse` hook (`emptyShellInput` in `src/core/claude/claudeShellFolder.ts`) prepends `unset ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY` to each Bash command when the session carries a gateway key;
+sessions without a gateway key skip that line so commands without `<` stay untouched,
+while in sessions with a gateway key the added line can make the client ask about harmless commands under a policy that turns permission bypass off.
 The program gives a shell command an empty input:
 when a command holds a heredoc,
 the client leaves the shell's input open and never writes to it,
@@ -101,7 +106,8 @@ refused after the shell ended,
 and `claudeCrewShell.integration.test.ts` a command started the client's way with a cut snapshot,
 in a zsh or bash whose start-up file sets the system's folders,
 running on the client's search path,
-one running without the person's token command or a gateway's own key,
+one running without the person's token command or a gateway's own key (through `infinitary-crew-shell` on macOS and Linux,
+and on Windows through `emptyShellInput` in Git Bash),
 and the input each kind of start gets — through `infinitary-crew-shell` on macOS and Linux,
 and on Windows through `emptyShellInput` for shell commands,
 direct Git Bash for hooks and tool servers,
@@ -973,7 +979,9 @@ The person's own key counts only beside an address, whichever tier sets that add
 alone it is a key for Anthropic, and a connected subscription goes on serving.
 With a key set, the client signs in to the address with that key and the subscription sign-in is never sent there (`claudeAccess.integration.test.ts`).
 The key stays in the settings file and the client's environment:
-the crew shell runs a crewmate's own commands without it ("A crewmate's shell"),
+the crew shell on macOS and Linux,
+and the `PreToolUse` hook (`emptyShellInput`) on Windows,
+run a crewmate's own commands without it ("A crewmate's shell"),
 the account's record holds only a short digest of the access,
 and `withoutPrivateValues` (`src/core/claude/claudePersonEnv.ts`) replaces it with `[key]` in the client's error stream and in the words of a failed turn before they reach a log, the record or a card.
 One setting that is no part of the access goes with them as a flag setting,

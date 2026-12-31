@@ -172,6 +172,30 @@ describe("a Claude crewmate's command on a computer with a token command or a ga
       expect(stdout).not.toContain("made-up-fixed-key");
     });
   }
+
+  it.skipIf(process.platform !== "win32")(
+    "runs in Git Bash on Windows without a gateway's own key",
+    async () => {
+      const { env } = carriedAccess({
+        env: {
+          ANTHROPIC_BASE_URL: "https://llm-gateway.example.com",
+          ANTHROPIC_AUTH_TOKEN: "made-up-fixed-key",
+          ANTHROPIC_API_KEY: "made-up-fixed-key",
+        },
+      });
+      const rewritten = await rewriteWindowsBash("env", { unsetGatewayKeys: true });
+      const { ended } = withOpenInput(() => ["-c", `eval ${quoted(rewritten)}`], {
+        ...env,
+        KEPT: "kept",
+      });
+      const { code, stdout } = await ended;
+      expect(code).toBe(0);
+      expect(stdout).toContain("KEPT=kept");
+      expect(stdout).not.toContain("made-up-fixed-key");
+      expect(stdout).not.toMatch(/^ANTHROPIC_AUTH_TOKEN=/m);
+      expect(stdout).not.toMatch(/^ANTHROPIC_API_KEY=/m);
+    },
+  );
 });
 
 /**
@@ -197,8 +221,11 @@ afterEach(() => {
 /** What the client adds to a hook's or a tool server's environment and to no shell command's. */
 const HOOK_OR_SERVER = { CLAUDE_PROJECT_DIR: "/the/project" };
 
-async function rewriteWindowsBash(command: string): Promise<string> {
-  const hook = emptyShellInput();
+async function rewriteWindowsBash(
+  command: string,
+  options?: { unsetGatewayKeys?: boolean },
+): Promise<string> {
+  const hook = emptyShellInput(options);
   const result = await hook({ tool_name: "Bash", tool_input: { command } } as never, undefined, {
     signal: new AbortController().signal,
   });
