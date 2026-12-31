@@ -3,8 +3,8 @@ import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { inCrewShell } from "./loopbackCaller";
 import { type ProcessReading, processesFromPs } from "./processResources";
-import { claimShellGroup, ShellGroups } from "./shellGroups";
-import { setGroupsFromJobs } from "./windowsProcesses";
+import { claimShellGroup, leadShellGroup, ShellGroups } from "./shellGroups";
+import { type CrewTask, setGroupsFromJobs } from "./windowsProcesses";
 
 // The captain's choice on the command door's review (INF-3901): a program in a
 // crewmate shell's process group is the crew's until its task closes, so a
@@ -380,5 +380,32 @@ describe("a Claude crewmate's shell on Windows", () => {
       }),
     ).toBe(false);
     expect(groups.of(WIN_SHELL)).toBeUndefined();
+  });
+
+  // Issue 2715: leadShellGroup marks a Claude client's shared job with client: true so
+  // crewRefusals omits the client's lifetime peak for direct command refusals.
+  it("leads a Claude client job with client: true and registers it in endWithApp", () => {
+    const led: Array<[number, string | undefined, CrewTask | undefined]> = [];
+    const endedWith: number[] = [];
+    const release = () => {};
+    const groups = new ShellGroups();
+    const stop = leadShellGroup(groups, "task-w", 11208, {
+      lead: (pid, started, task) => {
+        led.push([pid, started, task]);
+        return WIN_SHELL_BIRTH;
+      },
+      endWithApp: (pid) => {
+        endedWith.push(pid);
+        return release;
+      },
+    });
+    expect(led).toEqual([[11208, undefined, { owner: "task-w", client: true }]]);
+    expect(endedWith).toEqual([11208]);
+    expect(stop).toBe(release);
+    expect(groups.of(11208)).toEqual({
+      owner: "task-w",
+      shellEnded: false,
+      started: WIN_SHELL_BIRTH,
+    });
   });
 });

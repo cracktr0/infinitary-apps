@@ -834,7 +834,8 @@ export type CrewTask = { owner: string; label?: string; client?: true };
 /**
  * A program Windows refused memory past the crew's limit, and the most memory
  * its run had committed, the refused request included (`jobPeakMemory`): of the heavy run
- * it was in, else of the task program it ran for; absent when unreadable.
+ * it was in, else of the task program it ran for; absent when unreadable or for a
+ * refusal directly in a Claude client's shared job.
  */
 export type CrewRefusal = { pid: number; task: CrewTask; peakBytes?: number };
 

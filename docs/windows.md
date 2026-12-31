@@ -135,6 +135,7 @@ every program such a command or client starts is in its job too.
   naming a Pi shell's command,
   its task's programs' private memory together,
   the ceiling,
+  and, where the event carries one,
   the most the refused run had committed, the refused request included, and,
   where the line is on,
   to declare more than that,
