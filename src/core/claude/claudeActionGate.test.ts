@@ -182,6 +182,25 @@ describe("canUseTool", () => {
       held: true,
       input: JSON.stringify({ command: "curl https://example.com" }),
     });
+
+    const monitorCommand = await gatewayRewrite(
+      pre("Monitor", { description: "watch", command: "tail -f log.txt" }) as never,
+      "u8",
+      { signal },
+    );
+    const monitorInput = (
+      monitorCommand as { hookSpecificOutput: { updatedInput: Record<string, unknown> } }
+    ).hookSpecificOutput.updatedInput;
+    const monitorGate = gate("full", "default");
+    const monitorResult = await monitorGate.canUseTool("Monitor", monitorInput, {
+      signal,
+      toolUseID: "u8",
+    } as never);
+    expect(monitorResult).toEqual({ behavior: "deny", message: "stopped by the gate" });
+    expect(monitorGate.asked[0]).toMatchObject({
+      held: true,
+      input: JSON.stringify({ command: "tail -f log.txt", description: "watch" }),
+    });
   });
 });
 

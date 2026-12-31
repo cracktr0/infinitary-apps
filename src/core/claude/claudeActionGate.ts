@@ -12,7 +12,7 @@ import {
 import { claudePass, editedPaths, gateAction } from "../policy/actionKinds";
 import { type ActionGateAsk, gateCall } from "../policy/gateCall";
 import { CLAUDE_SEAT_TOOL_PREFIX } from "../storage/sessionReader";
-import { stripEmptyShellInput } from "./claudeShellFolder";
+import { stripEmptyShellInput, WINDOWS_SHELL_GUARD_TOOLS } from "./claudeShellFolder";
 
 /**
  * A Claude crewmate's two entry points to the action gate
@@ -134,7 +134,9 @@ export function claudeActionGate(input: ClaudeActionGateInput): {
       : {};
   };
   const canUseTool: CanUseTool = async (tool, toolInput, options) => {
-    const judgedInput = tool === "Bash" ? stripEmptyShellInput(toolInput) : toolInput;
+    const judgedInput = WINDOWS_SHELL_GUARD_TOOLS.has(tool)
+      ? stripEmptyShellInput(toolInput)
+      : toolInput;
     const mode = input.clientMode();
     const held =
       mode === "auto" ||
@@ -156,7 +158,8 @@ export function claudeActionGate(input: ClaudeActionGateInput): {
   const after: HookCallback = async (hookInput, _toolUseId, options) => {
     if (hookInput.hook_event_name !== "PostToolUse") return {};
     const judgedInput =
-      hookInput.tool_name === "Bash" &&
+      typeof hookInput.tool_name === "string" &&
+      WINDOWS_SHELL_GUARD_TOOLS.has(hookInput.tool_name) &&
       hookInput.tool_input &&
       typeof hookInput.tool_input === "object"
         ? stripEmptyShellInput(hookInput.tool_input as Record<string, unknown>)

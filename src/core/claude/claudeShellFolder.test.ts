@@ -76,3 +76,52 @@ it("unsets gateway keys on every Bash command when unsetGatewayKeys is set and s
   const untouched = { command: "git status" };
   expect(stripEmptyShellInput(untouched)).toBe(untouched);
 });
+
+it("guards Monitor shell commands like Bash and leaves Monitor ws calls unchanged", async () => {
+  const signal = new AbortController().signal;
+  const plainHook = emptyShellInput();
+  const keyHook = emptyShellInput({ unsetGatewayKeys: true });
+
+  expect(
+    await plainHook(
+      {
+        tool_name: "Monitor",
+        tool_input: { description: "watch", command: "cat < a.txt" },
+      } as never,
+      undefined,
+      { signal },
+    ),
+  ).toEqual({
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      updatedInput: { description: "watch", command: "exec </dev/null\ncat < a.txt" },
+    },
+  });
+
+  expect(
+    await keyHook(
+      { tool_name: "Monitor", tool_input: { description: "watch", command: "env" } } as never,
+      undefined,
+      { signal },
+    ),
+  ).toEqual({
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      updatedInput: {
+        description: "watch",
+        command: "unset ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY\nenv",
+      },
+    },
+  });
+
+  expect(
+    await keyHook(
+      {
+        tool_name: "Monitor",
+        tool_input: { description: "ws", ws: { url: "wss://example.com" } },
+      } as never,
+      undefined,
+      { signal },
+    ),
+  ).toEqual({});
+});

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { type AddressInfo, createServer, type Socket } from "node:net";
 import { join, resolve } from "node:path";
 import { query } from "@anthropic-ai/claude-agent-sdk";
@@ -208,9 +208,7 @@ describe.skipIf(process.platform !== "win32")("a Claude crewmate's long command 
     }
   });
 
-  // INA-24: on Windows without CLAUDE_CODE_SHELL_PREFIX, a gateway's own fixed key
-  // handed to the client must still be unset before each Bash command runs.
-  it("runs a Bash command without a gateway's own key in its environment", async () => {
+  it("runs Bash and Monitor commands without a gateway's own key in their environment", async () => {
     const gatewayApi = await startStubApi();
     const home = scratchDir("infinitary-claude-gateway-key-");
     const client = resolveClaudeExecutable();
@@ -219,6 +217,8 @@ describe.skipIf(process.platform !== "win32")("a Claude crewmate's long command 
     const paths = appPathsFor(join(home, "app"));
     const temp = crewmateTempDir(paths, "task-gateway-key");
     mkdirSync(temp, { recursive: true });
+    const monitorOut = join(home, "monitor-env.txt");
+    const slashed = (path: string) => path.replace(/\\/g, "/");
 
     const gatewayToken = "made-up-gateway-token-2715";
     const gatewayKey = "made-up-gateway-api-key-2715";
@@ -226,6 +226,21 @@ describe.skipIf(process.platform !== "win32")("a Claude crewmate's long command 
       if (request.n === 1) {
         beginAnthropicStream(res, 42, request.n);
         writeAnthropicToolUse(res, 0, { id: "toolu_env", name: "Bash", args: { command: "env" } });
+        finishAnthropicStream(res, "tool_use", 7);
+        return;
+      }
+      if (request.n === 2) {
+        beginAnthropicStream(res, 42, request.n);
+        writeAnthropicToolUse(res, 0, {
+          id: "toolu_monitor_env",
+          name: "Monitor",
+          args: {
+            description: "dump monitor env",
+            command: `env > "${slashed(monitorOut)}"; echo done`,
+            timeout_ms: 10_000,
+            persistent: false,
+          },
+        });
         finishAnthropicStream(res, "tool_use", 7);
         return;
       }
@@ -295,6 +310,21 @@ describe.skipIf(process.platform !== "win32")("a Claude crewmate's long command 
         expect(results).toContain("GATEWAY_CHECK_KEPT=kept-2715");
         expect(results).not.toContain(gatewayToken);
         expect(results).not.toContain(gatewayKey);
+        const deadline = Date.now() + 10_000;
+        while (Date.now() < deadline) {
+          if (
+            existsSync(monitorOut) &&
+            readFileSync(monitorOut, "utf8").includes("GATEWAY_CHECK_KEPT=")
+          ) {
+            break;
+          }
+          await new Promise((done) => setTimeout(done, 100));
+        }
+        expect(existsSync(monitorOut), "Monitor command wrote its env output").toBe(true);
+        const monitorEnv = readFileSync(monitorOut, "utf8");
+        expect(monitorEnv).toContain("GATEWAY_CHECK_KEPT=kept-2715");
+        expect(monitorEnv).not.toContain(gatewayToken);
+        expect(monitorEnv).not.toContain(gatewayKey);
       } finally {
         session.dispose();
         await session.closed();

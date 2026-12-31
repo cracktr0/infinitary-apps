@@ -108,24 +108,35 @@ export function shellFolderRestore(folder: string): HookCallback {
 const EMPTY_SHELL_INPUT_PREFIX = "exec </dev/null\n";
 const UNSET_GATEWAY_KEYS_PREFIX = "unset ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY\n";
 
+/** Claude Code tools whose shell `command` string runs in Git Bash on Windows. */
+export const WINDOWS_SHELL_GUARD_TOOLS: ReadonlySet<string> = new Set(["Bash", "Monitor"]);
+
 /**
  * Windows: Claude crewmate shell commands run without `infinitary-crew-shell`
  * (issue 2715), so this PreToolUse hook restores two guards that script gives
- * commands on macOS and Linux:
+ * `Bash` and `Monitor` commands on macOS and Linux:
  * - When the session carries a gateway key (`unsetGatewayKeys`), it unsets
- *   `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_API_KEY` before each Bash command.
+ *   `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_API_KEY` before each command.
  *   Sessions without a gateway key skip this so plain commands stay untouched
  *   for the client's own permission check.
  * - On Windows the client leaves a command's input open only when the command
  *   contains `<` (a heredoc, here-string, or input redirection), so only those
  *   commands get `exec </dev/null` prepended.
+ * Calls without a string `command` (such as `Monitor`'s `ws` form) are left
+ * unchanged.
  */
 export function emptyShellInput(options?: { unsetGatewayKeys?: boolean }): HookCallback {
   const unsetGatewayKeys = options?.unsetGatewayKeys === true;
   return async (input) => {
     const call = input as { tool_name?: unknown; tool_input?: Record<string, unknown> };
     const command = call.tool_input?.command;
-    if (call.tool_name !== "Bash" || typeof command !== "string") return {};
+    if (
+      typeof call.tool_name !== "string" ||
+      !WINDOWS_SHELL_GUARD_TOOLS.has(call.tool_name) ||
+      typeof command !== "string"
+    ) {
+      return {};
+    }
     const prefix =
       (unsetGatewayKeys ? UNSET_GATEWAY_KEYS_PREFIX : "") +
       (command.includes("<") ? EMPTY_SHELL_INPUT_PREFIX : "");
