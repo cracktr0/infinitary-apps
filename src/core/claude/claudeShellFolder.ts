@@ -110,6 +110,7 @@ const EMPTY_SHELL_INPUT_PREFIX = "exec </dev/null\n";
 const UNSET_GATEWAY_KEYS_PREFIX = "unset ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY\n";
 
 /** Claude Code tools whose shell `command` string runs in Git Bash on Windows. */
+// i18n-exempt: Claude Code tool names
 export const WINDOWS_SHELL_GUARD_TOOLS: ReadonlySet<string> = new Set(["Bash", "Monitor"]);
 
 /**
