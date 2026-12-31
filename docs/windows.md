@@ -124,7 +124,9 @@ every program such a command or client starts is in its job too.
   `committed-memory.md`),
   by Windows' own count of the innermost job the app listed the program in:
   its heavy run's,
-  else its command's.
+  else a single command's;
+  absent when the innermost job is a Claude client's shared job,
+  whose peak spans the client and every command it ran.
   Windows keeps that count for every job,
   and only the crew job has a memory limit:
   .NET takes a limit on a program's own job, however high, for a container's and caps its heap at 75% of the PC's memory;

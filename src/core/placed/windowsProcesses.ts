@@ -824,8 +824,12 @@ function joinStarted(job: Handle, leader: number): void {
   }
 }
 
-/** The task a task program's job runs for, and the words that name the program where the app has them. */
-export type CrewTask = { owner: string; label?: string };
+/**
+ * The task a task program's job runs for, and the words that name the program where the app has them.
+ * `client` marks a Claude client's shared job, which holds the client and every command it runs,
+ * so its lifetime peak is never one command's.
+ */
+export type CrewTask = { owner: string; label?: string; client?: true };
 
 /**
  * A program Windows refused memory past the crew's limit, and the most memory
@@ -997,6 +1001,7 @@ export class WindowsJobs {
     this.tasks.set(saved.pid, {
       owner: saved.owner,
       ...(saved.label === undefined ? {} : { label: saved.label }),
+      ...(saved.client ? { client: true as const } : {}),
     });
     for (const pid of jobMembers(held.handle) ?? [])
       if (!this.leaders.has(pid)) this.leaders.set(pid, saved.pid);
@@ -1052,7 +1057,12 @@ export class WindowsJobs {
           const task = this.tasks.get(led);
           if (!task) continue;
           const inner = this.innermost.get(pid) ?? { leader: led, started: this.started(led) };
-          const peakBytes = inner.started && this.peakBytes(inner.leader, inner.started);
+          // A Claude client's job spans the client and every command it has run, so its
+          // lifetime peak would misstate one refused command; a nested heavy run keeps its own.
+          const peakBytes =
+            !(inner.leader === led && task.client) &&
+            inner.started &&
+            this.peakBytes(inner.leader, inner.started);
           refused.push({ pid, task, ...(peakBytes ? { peakBytes } : {}) });
         }
       }
