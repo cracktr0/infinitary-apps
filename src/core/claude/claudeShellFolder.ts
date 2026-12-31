@@ -104,8 +104,9 @@ export function shellFolderRestore(folder: string): HookCallback {
   };
 }
 
-// i18n-exempt: shell command prefixes, never shown to a person
+// i18n-exempt: shell command prefix, never shown to a person
 const EMPTY_SHELL_INPUT_PREFIX = "exec </dev/null\n";
+// i18n-exempt: shell command prefix, never shown to a person
 const UNSET_GATEWAY_KEYS_PREFIX = "unset ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY\n";
 
 /** Claude Code tools whose shell `command` string runs in Git Bash on Windows. */
