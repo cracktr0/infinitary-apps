@@ -57,10 +57,10 @@ function atLeastVersion(
   if (!version) return false;
   const parts = version.split(".").map((part) => Number.parseInt(part, 10));
   if (parts.length < 3 || parts.some((part) => Number.isNaN(part))) return false;
-  for (let i = 0; i < 3; i++) {
-    if (parts[i] !== min[i]) return parts[i] > min[i];
-  }
-  return true;
+  const [major = 0, minor = 0, patch = 0] = parts;
+  if (major !== min[0]) return major > min[0];
+  if (minor !== min[1]) return minor > min[1];
+  return patch >= min[2];
 }
 
 let api: StubApi;
