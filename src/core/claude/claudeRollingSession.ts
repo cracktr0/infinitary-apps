@@ -62,7 +62,12 @@ import { ClaudeServedModel } from "./claudeServedModel";
 import { ClaudeSessionMode } from "./claudeSessionMode";
 import { CLAUDE_STEER_PRIORITY, claudeFreesTurn } from "./claudeSessionOptions";
 import { ClaudeSessionRecord, type Pushed, sha256 } from "./claudeSessionRecord";
-import { type HandedSettings, handedSettings } from "./claudeSettingsFile";
+import {
+  type HandedSettings,
+  type HandedWindowsShellEnv,
+  handedSettings,
+  handedWindowsShellEnv,
+} from "./claudeSettingsFile";
 import { folderToRestore, lastRecordedFolder, shellFolderRestore } from "./claudeShellFolder";
 import { acquireSessionLease } from "./claudeStoreLease";
 import { ClaudeTranscriptLookup, carryTranscript } from "./claudeTranscript";
@@ -849,10 +854,12 @@ export class ClaudeRollingSession extends ClaudeQueryCore<SessionEvent> implemen
       this.record.refreshMirror(this.connection?.sessionId ?? this.id),
     );
     let flags: HandedSettings | undefined;
+    let shellEnvFile: HandedWindowsShellEnv | undefined;
     // Every exit before the connection holds the lease hands it back: a
     // resume reads its transcript copy here, and that read can fail.
     const release = () => {
       void flags?.remove();
+      void shellEnvFile?.remove();
       lease();
     };
     const input = new MessageQueue();
@@ -924,6 +931,21 @@ export class ClaudeRollingSession extends ClaudeQueryCore<SessionEvent> implemen
       });
       flags = await handedSettings(options.settings);
       options.settings = flags.settings;
+      if (
+        this.spec.builtins === "coding" &&
+        hostPlatform() === "win32" &&
+        !this.spec.shell?.enter
+      ) {
+        shellEnvFile = await handedWindowsShellEnv({
+          unsetGatewayKeys: Boolean(
+            options.env?.ANTHROPIC_AUTH_TOKEN ||
+              options.env?.ANTHROPIC_API_KEY ||
+              access?.organizationKeys?.length,
+          ),
+          existingEnvFile: options.env?.CLAUDE_ENV_FILE,
+        });
+        options.env = { ...options.env, CLAUDE_ENV_FILE: shellEnvFile.file };
+      }
       this.stillServing(mine);
       this.clientStarts(env, access);
       query = (this.deps.query ?? sdkQuery)({ prompt: input, options });

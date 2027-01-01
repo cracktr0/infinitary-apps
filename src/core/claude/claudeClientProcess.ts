@@ -1,5 +1,5 @@
-import { type ChildProcess, spawn } from "node:child_process";
-import type { Options } from "@anthropic-ai/claude-agent-sdk";
+import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import type { Options, SpawnedProcess } from "@anthropic-ai/claude-agent-sdk";
 import { processRoots } from "../placed/processRoots";
 import {
   spawnWindowsHidden,
@@ -33,7 +33,7 @@ export class ClaudeClientExit {
   private refused: string | undefined;
 
   /** Watches a client the hook spawned until it exits. */
-  watch(child: Pick<ChildProcess, "pid" | "once">): void {
+  watch(child: Pick<SpawnedProcess, "once"> & { readonly pid?: number }): void {
     const exited = new Promise<void>((resolve) => {
       child.once("exit", () => resolve());
       // A client that never started has nothing to wait for.
@@ -96,7 +96,7 @@ export function claudeClientSpawn(input: {
     const platform = input.platform ?? hostPlatform();
     const useWindowsHidden = input.lead !== undefined && platform === "win32";
     let releaseLead: (() => void) | undefined;
-    const child: ChildProcess | WindowsHiddenProcess = useWindowsHidden
+    const child: ChildProcessWithoutNullStreams | WindowsHiddenProcess = useWindowsHidden
       ? (input.windowsSpawn ?? spawnWindowsHidden)({
           command: command.file,
           args: command.args,

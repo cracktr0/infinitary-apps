@@ -1,6 +1,6 @@
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { inCrewShell } from "./loopbackCaller";
 import { type ProcessReading, processesFromPs } from "./processResources";
 import { claimShellGroup, leadShellGroup, ShellGroups } from "./shellGroups";
@@ -407,5 +407,22 @@ describe("a Claude crewmate's shell on Windows", () => {
       shellEnded: false,
       started: WIN_SHELL_BIRTH,
     });
+  });
+
+  it("warns when endWithApp cannot keep an app-exit job for the client", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const groups = new ShellGroups();
+      const stop = leadShellGroup(groups, "task-w", 11208, {
+        lead: () => WIN_SHELL_BIRTH,
+        endWithApp: () => undefined,
+      });
+      expect(stop).toBeUndefined();
+      expect(warn).toHaveBeenCalledWith(
+        "[task-commands] kept no app-exit job for task-w's client 11208",
+      );
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

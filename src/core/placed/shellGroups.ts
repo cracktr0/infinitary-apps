@@ -110,7 +110,9 @@ export function leadShellGroup(
   const started = jobs.lead(pid, undefined, { owner, client: true });
   if (started) groups.add(pid, owner, started);
   else console.warn(`[task-commands] kept no shell group for ${owner}'s client ${pid}`);
-  return jobs.endWithApp(pid);
+  const release = jobs.endWithApp(pid);
+  if (!release) console.warn(`[task-commands] kept no app-exit job for ${owner}'s client ${pid}`);
+  return release;
 }
 
 /**

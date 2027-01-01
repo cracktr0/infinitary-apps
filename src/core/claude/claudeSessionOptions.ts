@@ -37,7 +37,6 @@ import {
   claudeProjectInstructionsText,
   stagedSkillPlugins,
 } from "./claudeProjectResources";
-import { emptyShellInput } from "./claudeShellFolder";
 import { claudeToolNameHint, claudeToolServer } from "./claudeTaskTools";
 import {
   CLAUDE_FIRSTMATE_MCP_OUTPUT_TOKENS,
@@ -647,15 +646,7 @@ export function claudeSessionOptions(input: ClaudeSessionOptionsInput): Options 
         { tools: spec.tools, commands: commandsByTool(spec) },
         attachment.toolGate,
         fenced ? claudeFenceHook(spec.cwd) : undefined,
-        coding && hostPlatform() === "win32" && !spec.shell?.enter
-          ? emptyShellInput({
-              unsetGatewayKeys: Boolean(
-                access.env.ANTHROPIC_AUTH_TOKEN ||
-                  access.env.ANTHROPIC_API_KEY ||
-                  input.access?.organizationKeys?.length,
-              ),
-            })
-          : attachment.shellFolder,
+        attachment.shellFolder,
         staged && !hooksOff
           ? claudeSkillHooksGate(
               skillPlugins,

@@ -52,10 +52,9 @@ with a prefix of the person's own,
 they stay in.
 On Windows,
 where non-container sessions set no prefix,
-the session's `PreToolUse` hook (`emptyShellInput` in `src/core/claude/claudeShellFolder.ts`) prepends `unset ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY` to each `Bash` and `Monitor` shell command when the session carries a gateway key;
-sessions without a gateway key skip that line so commands without `<` stay untouched,
-while in sessions with a gateway key the added line can make the client ask about harmless commands under a policy that turns permission bypass off.
-`PowerShell` tool commands on Windows are not covered by the hook and keep the key.
+the session hands the client an app-owned `CLAUDE_ENV_FILE` script (`handedWindowsShellEnv` in `src/core/claude/claudeSettingsFile.ts`) that runs `unset ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY` before each `Bash` and `Monitor` shell command when the session carries a gateway key,
+leaving the command text unchanged for permission checks and sourcing any existing user `CLAUDE_ENV_FILE` afterward.
+`PowerShell` tool commands on Windows do not source `CLAUDE_ENV_FILE` and keep the key.
 The program gives a shell command an empty input:
 when a command holds a heredoc,
 the client leaves the shell's input open and never writes to it,
@@ -65,13 +64,8 @@ would never end,
 while a heredoc still feeds its own program.
 On Windows,
 where non-container sessions set no prefix,
-the session's `PreToolUse` hook (`emptyShellInput` in `src/core/claude/claudeShellFolder.ts`) prepends `exec </dev/null` only to `Bash` and `Monitor` shell commands that contain `<` (a heredoc,
-here-string,
-or input redirection),
-so commands without `<` stay untouched for the client's own permission check;
-a harmless command that does contain `<`,
-such as `wc -l < a.txt`,
-can still be asked about under a policy that turns permission bypass off.
+the session's app-owned `CLAUDE_ENV_FILE` script (`handedWindowsShellEnv` in `src/core/claude/claudeSettingsFile.ts`) runs `exec </dev/null` before each `Bash` and `Monitor` shell command,
+leaving the command text unchanged for the client's own permission check and sourcing any existing user `CLAUDE_ENV_FILE` afterward.
 With a prefix, the client also runs its command-line tool servers and command hooks through it; a crewmate's session declares neither (`settingSources: []`, `strictMcpConfig: true`, and its hooks are the app's own in-process callbacks), and those would run in the client's group, which neither they nor the client leads, so the channel would keep none of them.
 Those read what the client writes to them,
 so the program leaves the input of a start that carries `CLAUDE_PROJECT_DIR` as it is:
@@ -82,7 +76,8 @@ For a task whose commands run in a container,
 where the client's shell snapshot is not,
 so the image's own search path stands (`docs/worker-environments.md`,
 "What is inside and what stays out").
-On Windows the app sets no prefix: while one is set the client runs none of a command too long to hand to Git Bash in one piece (issue 2715).
+On Windows the app sets no prefix: while one is set the client runs none of a command too long to hand to Git Bash in one piece (issue 2715);
+running commands past Windows' command-line limit also requires Claude Code client 2.1.337 or newer.
 In place of it the app makes the client itself lead a Windows job of its task's as soon as it has started it (`TaskShell.lead`,
 `leadShellGroup` in `src/core/placed/shellGroups.ts`),
 so every command it runs,
@@ -108,9 +103,9 @@ and `claudeCrewShell.integration.test.ts` a command started the client's way wit
 in a zsh or bash whose start-up file sets the system's folders,
 running on the client's search path,
 one running without the person's token command or a gateway's own key (through `infinitary-crew-shell` on macOS and Linux,
-and on Windows through `emptyShellInput` in Git Bash),
+and on Windows through `handedWindowsShellEnv` in Git Bash, while still sourcing an existing user `CLAUDE_ENV_FILE`),
 and the input each kind of start gets — through `infinitary-crew-shell` on macOS and Linux,
-and on Windows through `emptyShellInput` for shell commands,
+and on Windows through `handedWindowsShellEnv` for shell commands,
 direct Git Bash for hooks and tool servers,
 and `infinitary-crew-shell --exec` for `.cmd` launchers — in the Windows check's tests job too.
 
@@ -981,7 +976,7 @@ alone it is a key for Anthropic, and a connected subscription goes on serving.
 With a key set, the client signs in to the address with that key and the subscription sign-in is never sent there (`claudeAccess.integration.test.ts`).
 The key stays in the settings file and the client's environment:
 the crew shell on macOS and Linux,
-and the `PreToolUse` hook (`emptyShellInput`) for `Bash` and `Monitor` commands on Windows,
+and the app-owned `CLAUDE_ENV_FILE` (`handedWindowsShellEnv`) for `Bash` and `Monitor` commands on Windows,
 run a crewmate's own commands without it ("A crewmate's shell");
 `PowerShell` tool commands on Windows keep the key,
 the account's record holds only a short digest of the access,

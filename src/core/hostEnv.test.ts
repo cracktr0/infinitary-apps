@@ -66,6 +66,8 @@ describe("withTaskShell (a session's own shell over the host's)", () => {
       hosts: () => [],
       resetHosts: () => [],
       taskKey: (taskId) => `/keys/${taskId}.key`,
+      fetchKey: () => "/keys/fetch.key",
+      operationKey: () => ({ file: "/keys/operation.key", done: () => {} }),
       helper: "/bin/helper",
     });
     try {

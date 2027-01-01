@@ -1,6 +1,6 @@
 # The input of what Claude's client starts on Windows
 # (docs/claude-client.md, "A crewmate's shell"): in Git Bash a shell command
-# with a heredoc rewritten by emptyShellInput ends on an empty input, hooks and
+# with a heredoc sourced with handedWindowsShellEnv ends on an empty input, hooks and
 # stdio tool servers run directly without a prefix and read theirs, and --exec
 # through infinitary-crew-shell still reads its input. Writes only throwaway
 # folders under the runner account's temporary folder.

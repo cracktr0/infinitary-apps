@@ -12,7 +12,7 @@ It runs only on Windows, in the Windows check's tests job (`.github/workflows/wi
 It runs on every system, and on Windows in Git Bash in the Windows check's tests job; its budget is 15 s per case.
 
 `src/core/claude/claudeCrewShell.integration.test.ts` starts the crew shell the way Claude's client does on macOS and Linux,
-and on Windows exercises `emptyShellInput` for shell commands,
+and on Windows exercises `handedWindowsShellEnv` (`CLAUDE_ENV_FILE`) for shell commands,
 direct Git Bash for hooks and tool servers,
 and `infinitary-crew-shell --exec` for `.cmd` launchers,
 with input open.

@@ -2,7 +2,7 @@ import { mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { scratchDir } from "../../../tests/helpers/scratchDirs";
-import { handedSettings } from "./claudeSettingsFile";
+import { handedSettings, handedWindowsShellEnv } from "./claudeSettingsFile";
 
 /**
  * INF-19705: where the client's own configuration file names another gateway
@@ -83,4 +83,45 @@ describe("a client start's settings file", () => {
       expect(readdirSync(temporary)).toEqual([stopped]);
     },
   );
+});
+
+describe("a Windows coding client's CLAUDE_ENV_FILE", () => {
+  it("writes exec </dev/null without gateway unsets when no gateway key is present", async () => {
+    const temporary = temporaryFolder();
+    const { file, remove } = await handedWindowsShellEnv({ unsetGatewayKeys: false });
+    expect(readFileSync(file, "utf8")).toBe("exec </dev/null\n");
+    if (process.platform !== "win32") {
+      expect(statSync(file).mode & 0o777).toBe(0o600);
+      expect(statSync(dirname(file)).mode & 0o777).toBe(0o700);
+    }
+    await remove();
+    expect(readdirSync(temporary)).toEqual([]);
+  });
+
+  it("unsets gateway keys and chains a person's existing CLAUDE_ENV_FILE when given", async () => {
+    const temporary = temporaryFolder();
+    const { file, remove } = await handedWindowsShellEnv({
+      unsetGatewayKeys: true,
+      existingEnvFile: "C:\\Users\\Sam's PC\\.claude\\env.sh",
+    });
+    expect(readFileSync(file, "utf8")).toBe(
+      [
+        "exec </dev/null",
+        "unset ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY",
+        "if [ -r 'C:/Users/Sam'\\''s PC/.claude/env.sh' ]; then . 'C:/Users/Sam'\\''s PC/.claude/env.sh'; fi",
+        "",
+      ].join("\n"),
+    );
+    await remove();
+    expect(readdirSync(temporary)).toEqual([]);
+  });
+
+  it("removes leftover env-file folders from stopped apps and keeps running ones", async () => {
+    const temporary = temporaryFolder();
+    const stopped = `infinitary-claude-env-${2 ** 30}-5f0c`;
+    const running = `infinitary-claude-env-${process.ppid}-5f0c`;
+    for (const name of [stopped, running]) mkdirSync(join(temporary, name));
+    await (await handedWindowsShellEnv({ unsetGatewayKeys: false })).remove();
+    expect(readdirSync(temporary)).toEqual([running]);
+  });
 });

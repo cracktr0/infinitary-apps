@@ -26,7 +26,7 @@ import { readWindowsLoopbackOwners, windowsJobs } from "../placed/windowsProcess
 import { LOCAL_MACHINE_ID } from "../session/session";
 import { forkChildProcess } from "../sql/forkChildProcess";
 import { SessionRecordStore } from "../storage/sessionRecordStore";
-import { resolveClaudeExecutable } from "./claudeCli";
+import { readClaudeClientVersion, resolveClaudeExecutable } from "./claudeCli";
 import { CLAUDE_MODEL_PROVIDER } from "./claudeQueryCore";
 import { createClaudeSessionFactory } from "./session";
 
@@ -47,6 +47,22 @@ vi.setConfig({ testTimeout: 90_000 });
 const TASK = "task-long-command";
 const AXI_BIN = resolve(__dirname, "../../../resources/axi-bin");
 
+/** Client 2.1.234 (the SDK's bundled binary) truncates >8,191-char commands and lacks Monitor. */
+const LONG_COMMAND_AND_MONITOR_MIN_VERSION: readonly [number, number, number] = [2, 1, 337];
+
+function atLeastVersion(
+  version: string | undefined,
+  min: readonly [number, number, number],
+): boolean {
+  if (!version) return false;
+  const parts = version.split(".").map((part) => Number.parseInt(part, 10));
+  if (parts.length < 3 || parts.some((part) => Number.isNaN(part))) return false;
+  for (let i = 0; i < 3; i++) {
+    if (parts[i] !== min[i]) return parts[i] > min[i];
+  }
+  return true;
+}
+
 let api: StubApi;
 
 beforeAll(async () => {
@@ -61,6 +77,8 @@ describe.skipIf(process.platform !== "win32")("a Claude crewmate's long command 
   it("runs, and what it leaves running is the crew's", async () => {
     const home = scratchDir("infinitary-claude-long-command-");
     const client = resolveClaudeExecutable();
+    const clientVersion = client ? await readClaudeClientVersion(client) : undefined;
+    const supportsLongCommand = atLeastVersion(clientVersion, LONG_COMMAND_AND_MONITOR_MIN_VERSION);
     const cwd = join(home, "worktrees", TASK);
     mkdirSync(cwd, { recursive: true });
     const paths = appPathsFor(join(home, "app"));
@@ -78,11 +96,16 @@ describe.skipIf(process.platform !== "win32")("a Claude crewmate's long command 
       `require("node:net").connect(${(server.address() as AddressInfo).port},"127.0.0.1");setInterval(()=>{},1000);`,
     );
     const slashed = (path: string) => path.replace(/\\/g, "/");
-    const command = [
-      `"${slashed(process.execPath)}" "${slashed(program)}" > /dev/null 2>&1 &`,
-      `filler='${"x".repeat(12_000)}'`,
-      `echo "ran \${#filler}"`,
-    ].join("\n");
+    const command = supportsLongCommand
+      ? [
+          `"${slashed(process.execPath)}" "${slashed(program)}" > /dev/null 2>&1 &`,
+          `filler='${"x".repeat(12_000)}'`,
+          `echo "ran \${#filler}"`,
+        ].join("\n")
+      : [
+          `"${slashed(process.execPath)}" "${slashed(program)}" > /dev/null 2>&1 &`,
+          `echo "ran short"`,
+        ].join("\n");
 
     const heredocCommand = "cat > /dev/null; cat <<'EOF'\nfrom the heredoc\nEOF\necho after it";
 
@@ -180,7 +203,7 @@ describe.skipIf(process.platform !== "win32")("a Claude crewmate's long command 
       try {
         await session.prompt("Run it.");
         const results = JSON.stringify(api.requests[1]?.body.messages);
-        expect(results).toContain("ran 12000");
+        expect(results).toContain(supportsLongCommand ? "ran 12000" : "ran short");
         const heredocResults = JSON.stringify(api.requests[2]?.body.messages);
         expect(heredocResults).toContain("from the heredoc");
         expect(heredocResults).toContain("after it");
@@ -212,11 +235,15 @@ describe.skipIf(process.platform !== "win32")("a Claude crewmate's long command 
     const gatewayApi = await startStubApi();
     const home = scratchDir("infinitary-claude-gateway-key-");
     const client = resolveClaudeExecutable();
+    const clientVersion = client ? await readClaudeClientVersion(client) : undefined;
+    const supportsMonitor = atLeastVersion(clientVersion, LONG_COMMAND_AND_MONITOR_MIN_VERSION);
     const cwd = join(home, "worktrees", "task-gateway-key");
     mkdirSync(cwd, { recursive: true });
     const paths = appPathsFor(join(home, "app"));
     const temp = crewmateTempDir(paths, "task-gateway-key");
     mkdirSync(temp, { recursive: true });
+    const userEnvFile = join(home, "user-env.sh");
+    writeFileSync(userEnvFile, "export USER_ENV_RAN=from-user-2715\n");
     const monitorOut = join(home, "monitor-env.txt");
     const slashed = (path: string) => path.replace(/\\/g, "/");
 
@@ -229,7 +256,7 @@ describe.skipIf(process.platform !== "win32")("a Claude crewmate's long command 
         finishAnthropicStream(res, "tool_use", 7);
         return;
       }
-      if (request.n === 2) {
+      if (request.n === 2 && supportsMonitor) {
         beginAnthropicStream(res, 42, request.n);
         writeAnthropicToolUse(res, 0, {
           id: "toolu_monitor_env",
@@ -254,6 +281,7 @@ describe.skipIf(process.platform !== "win32")("a Claude crewmate's long command 
       HOME: home,
       USERPROFILE: home,
       GATEWAY_CHECK_KEPT: "kept-2715",
+      CLAUDE_ENV_FILE: userEnvFile,
       ...(client ? { INFINITARY_CLAUDE_CLI: client } : {}),
     };
     const stores: SessionRecordStore[] = [];
@@ -308,23 +336,27 @@ describe.skipIf(process.platform !== "win32")("a Claude crewmate's long command 
         await session.prompt("Run env.");
         const results = JSON.stringify(gatewayApi.requests[1]?.body.messages);
         expect(results).toContain("GATEWAY_CHECK_KEPT=kept-2715");
+        expect(results).toContain("USER_ENV_RAN=from-user-2715");
         expect(results).not.toContain(gatewayToken);
         expect(results).not.toContain(gatewayKey);
-        const deadline = Date.now() + 10_000;
-        while (Date.now() < deadline) {
-          if (
-            existsSync(monitorOut) &&
-            readFileSync(monitorOut, "utf8").includes("GATEWAY_CHECK_KEPT=")
-          ) {
-            break;
+        if (supportsMonitor) {
+          const deadline = Date.now() + 10_000;
+          while (Date.now() < deadline) {
+            if (
+              existsSync(monitorOut) &&
+              readFileSync(monitorOut, "utf8").includes("GATEWAY_CHECK_KEPT=")
+            ) {
+              break;
+            }
+            await new Promise((done) => setTimeout(done, 100));
           }
-          await new Promise((done) => setTimeout(done, 100));
+          expect(existsSync(monitorOut), "Monitor command wrote its env output").toBe(true);
+          const monitorEnv = readFileSync(monitorOut, "utf8");
+          expect(monitorEnv).toContain("GATEWAY_CHECK_KEPT=kept-2715");
+          expect(monitorEnv).toContain("USER_ENV_RAN=from-user-2715");
+          expect(monitorEnv).not.toContain(gatewayToken);
+          expect(monitorEnv).not.toContain(gatewayKey);
         }
-        expect(existsSync(monitorOut), "Monitor command wrote its env output").toBe(true);
-        const monitorEnv = readFileSync(monitorOut, "utf8");
-        expect(monitorEnv).toContain("GATEWAY_CHECK_KEPT=kept-2715");
-        expect(monitorEnv).not.toContain(gatewayToken);
-        expect(monitorEnv).not.toContain(gatewayKey);
       } finally {
         session.dispose();
         await session.closed();

@@ -3,7 +3,6 @@ import type { CrewApproval } from "@shared/approvalMode";
 import { describe, expect, it } from "vitest";
 import { actionKey, gateOrder, verdictOf } from "../policy/actionOrder";
 import { claudeActionGate } from "./claudeActionGate";
-import { emptyShellInput } from "./claudeShellFolder";
 
 /**
  * A Claude crewmate's entry points to the action gate (INF-10838's brief:
@@ -111,96 +110,6 @@ describe("canUseTool", () => {
       matchedAskRule: { source: "policySettings", toolName: "Bash", ruleContent: "git push:*" },
     } as never);
     expect(asked[0]).toMatchObject({ held: true });
-  });
-
-  // Issue 2715: on Windows `emptyShellInput` prepends `exec </dev/null\n` in
-  // PreToolUse; canUseTool must still recognize app commands in default mode,
-  // judge ordinary commands by their original words, and return the rewritten
-  // input so the client still runs with empty stdin.
-  it("strips the empty-input line before judging Bash calls and keeps it in updatedInput", async () => {
-    const rewrite = emptyShellInput();
-    const rewriteCommand = async (command: string) => {
-      const out = await rewrite(pre("Bash", { command }) as never, "u4", { signal });
-      return (out as { hookSpecificOutput: { updatedInput: Record<string, unknown> } })
-        .hookSpecificOutput.updatedInput;
-    };
-
-    const appCommand = await rewriteCommand(
-      "infinitary-task-axi report --summary ok --text 'a < b'",
-    );
-    const appAsked: GateAction[] = [];
-    const appGate = claudeActionGate({
-      cwd: "/work",
-      approval: () => ({ mode: "full" }),
-      ask: async (action) => {
-        appAsked.push(action);
-        return { run: true, step: "full", key: actionKey(action) };
-      },
-      clientMode: () => "default",
-    });
-    const appResult = await appGate.canUseTool("Bash", appCommand, {
-      signal,
-      toolUseID: "u4",
-    } as never);
-    expect(appResult).toEqual({ behavior: "allow", updatedInput: appCommand });
-    expect(appAsked).toEqual([]);
-
-    const ordinaryCommand = await rewriteCommand("curl https://example.com < body.json");
-    const { canUseTool, asked } = gate("full", "default");
-    const ordinaryResult = await canUseTool("Bash", ordinaryCommand, {
-      signal,
-      toolUseID: "u5",
-    } as never);
-    expect(ordinaryResult).toEqual({ behavior: "deny", message: "stopped by the gate" });
-    expect(asked[0]).toMatchObject({
-      held: true,
-      input: JSON.stringify({ command: "curl https://example.com < body.json" }),
-    });
-
-    const gatewayRewrite = emptyShellInput({ unsetGatewayKeys: true });
-    const rewriteWithKey = async (command: string) => {
-      const out = await gatewayRewrite(pre("Bash", { command }) as never, "u6", { signal });
-      return (out as { hookSpecificOutput: { updatedInput: Record<string, unknown> } })
-        .hookSpecificOutput.updatedInput;
-    };
-    const keyAppCommand = await rewriteWithKey("infinitary-task-axi report --summary ok");
-    const keyAppResult = await appGate.canUseTool("Bash", keyAppCommand, {
-      signal,
-      toolUseID: "u6",
-    } as never);
-    expect(keyAppResult).toEqual({ behavior: "allow", updatedInput: keyAppCommand });
-    expect(appAsked).toEqual([]);
-
-    const keyOrdinaryCommand = await rewriteWithKey("curl https://example.com");
-    const keyGate = gate("full", "default");
-    const keyOrdinaryResult = await keyGate.canUseTool("Bash", keyOrdinaryCommand, {
-      signal,
-      toolUseID: "u7",
-    } as never);
-    expect(keyOrdinaryResult).toEqual({ behavior: "deny", message: "stopped by the gate" });
-    expect(keyGate.asked[0]).toMatchObject({
-      held: true,
-      input: JSON.stringify({ command: "curl https://example.com" }),
-    });
-
-    const monitorCommand = await gatewayRewrite(
-      pre("Monitor", { description: "watch", command: "tail -f log.txt" }) as never,
-      "u8",
-      { signal },
-    );
-    const monitorInput = (
-      monitorCommand as { hookSpecificOutput: { updatedInput: Record<string, unknown> } }
-    ).hookSpecificOutput.updatedInput;
-    const monitorGate = gate("full", "default");
-    const monitorResult = await monitorGate.canUseTool("Monitor", monitorInput, {
-      signal,
-      toolUseID: "u8",
-    } as never);
-    expect(monitorResult).toEqual({ behavior: "deny", message: "stopped by the gate" });
-    expect(monitorGate.asked[0]).toMatchObject({
-      held: true,
-      input: JSON.stringify({ command: "tail -f log.txt", description: "watch" }),
-    });
   });
 });
 
