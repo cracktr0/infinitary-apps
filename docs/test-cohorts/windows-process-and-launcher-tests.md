@@ -17,10 +17,10 @@ direct Git Bash for hooks and tool servers,
 and `infinitary-crew-shell --exec` for `.cmd` launchers,
 with input open.
 Its input cases run on every system, and on Windows in Git Bash in the Windows check's tests job; its search path cases need a zsh or bash in the system's folders, so they skip on Windows.
-On Windows its input cases first start Git Bash and the programs they run once, in a `beforeAll`, without the crew shell:
+On Windows the file first starts Git Bash and the programs its cases run (`sh`, `bash`, `cat`, `env`) once, in a file-level `beforeAll`, without the crew shell:
 a hosted Windows machine reads those programs from its system disk the first time, in about 330 small reads one after another,
 which took 1.2 to 2.4 s on a quiet disk and up to 54 s beside other programs' writes, against 0.2 to 1.2 s once they were read.
-Each case then keeps the 5 s default for the crew shell itself.
+Each case then keeps the 5 s default for its command (and for `infinitary-crew-shell --exec` in the launcher case), not the machine's disk.
 
 `src/core/claude/claudeCrewLongCommand.integration.test.ts` opens a Claude crewmate session on Windows with the real client (falling back to the SDK's bundled client) against a local stub API and runs a >12,000-character command on client 2.1.337+ (short fallback on older clients such as 2.1.234) that leaves a Node process running,
 a heredoc command that reads stdin,
