@@ -5,7 +5,7 @@ import { type AddressInfo, createServer, type Socket } from "node:net";
 import { join, resolve } from "node:path";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { MOCK_CLAUDE_API_KEY } from "../../../tests/e2e/mockClaudeClient";
+import { MOCK_CLAUDE_API_KEY, sdkBundledClaudeClient } from "../../../tests/e2e/mockClaudeClient";
 import {
   answerText,
   beginAnthropicStream,
@@ -26,7 +26,7 @@ import { readWindowsLoopbackOwners, windowsJobs } from "../placed/windowsProcess
 import { LOCAL_MACHINE_ID } from "../session/session";
 import { forkChildProcess } from "../sql/forkChildProcess";
 import { SessionRecordStore } from "../storage/sessionRecordStore";
-import { readClaudeClientVersion, resolveClaudeExecutable } from "./claudeCli";
+import { compareVersions, readClaudeClientVersion, resolveClaudeExecutable } from "./claudeCli";
 import { CLAUDE_MODEL_PROVIDER } from "./claudeQueryCore";
 import { createClaudeSessionFactory } from "./session";
 
@@ -48,20 +48,7 @@ const TASK = "task-long-command";
 const AXI_BIN = resolve(__dirname, "../../../resources/axi-bin");
 
 /** Client 2.1.234 (the SDK's bundled binary) truncates >8,191-char commands and lacks Monitor. */
-const LONG_COMMAND_AND_MONITOR_MIN_VERSION: readonly [number, number, number] = [2, 1, 337];
-
-function atLeastVersion(
-  version: string | undefined,
-  min: readonly [number, number, number],
-): boolean {
-  if (!version) return false;
-  const parts = version.split(".").map((part) => Number.parseInt(part, 10));
-  if (parts.length < 3 || parts.some((part) => Number.isNaN(part))) return false;
-  const [major = 0, minor = 0, patch = 0] = parts;
-  if (major !== min[0]) return major > min[0];
-  if (minor !== min[1]) return minor > min[1];
-  return patch >= min[2];
-}
+const LONG_COMMAND_AND_MONITOR_MIN_VERSION = "2.1.337";
 
 let api: StubApi;
 
@@ -76,9 +63,11 @@ afterAll(async () => {
 describe.skipIf(process.platform !== "win32")("a Claude crewmate's long command on Windows", () => {
   it("runs, and what it leaves running is the crew's", async () => {
     const home = scratchDir("infinitary-claude-long-command-");
-    const client = resolveClaudeExecutable();
-    const clientVersion = client ? await readClaudeClientVersion(client) : undefined;
-    const supportsLongCommand = atLeastVersion(clientVersion, LONG_COMMAND_AND_MONITOR_MIN_VERSION);
+    const client = resolveClaudeExecutable() ?? sdkBundledClaudeClient();
+    const clientVersion = await readClaudeClientVersion(client);
+    const supportsLongCommand =
+      clientVersion !== undefined &&
+      compareVersions(clientVersion, LONG_COMMAND_AND_MONITOR_MIN_VERSION) >= 0;
     const cwd = join(home, "worktrees", TASK);
     mkdirSync(cwd, { recursive: true });
     const paths = appPathsFor(join(home, "app"));
@@ -152,7 +141,7 @@ describe.skipIf(process.platform !== "win32")("a Claude crewmate's long command 
       PATH: process.env.PATH ?? "",
       HOME: home,
       USERPROFILE: home,
-      ...(client ? { INFINITARY_CLAUDE_CLI: client } : {}),
+      INFINITARY_CLAUDE_CLI: client,
     };
     const stores: SessionRecordStore[] = [];
     const factory = createClaudeSessionFactory({
@@ -234,9 +223,11 @@ describe.skipIf(process.platform !== "win32")("a Claude crewmate's long command 
   it("runs Bash and Monitor commands without a gateway's own key in their environment", async () => {
     const gatewayApi = await startStubApi();
     const home = scratchDir("infinitary-claude-gateway-key-");
-    const client = resolveClaudeExecutable();
-    const clientVersion = client ? await readClaudeClientVersion(client) : undefined;
-    const supportsMonitor = atLeastVersion(clientVersion, LONG_COMMAND_AND_MONITOR_MIN_VERSION);
+    const client = resolveClaudeExecutable() ?? sdkBundledClaudeClient();
+    const clientVersion = await readClaudeClientVersion(client);
+    const supportsMonitor =
+      clientVersion !== undefined &&
+      compareVersions(clientVersion, LONG_COMMAND_AND_MONITOR_MIN_VERSION) >= 0;
     const cwd = join(home, "worktrees", "task-gateway-key");
     mkdirSync(cwd, { recursive: true });
     const paths = appPathsFor(join(home, "app"));
@@ -282,7 +273,7 @@ describe.skipIf(process.platform !== "win32")("a Claude crewmate's long command 
       USERPROFILE: home,
       GATEWAY_CHECK_KEPT: "kept-2715",
       CLAUDE_ENV_FILE: userEnvFile,
-      ...(client ? { INFINITARY_CLAUDE_CLI: client } : {}),
+      INFINITARY_CLAUDE_CLI: client,
     };
     const stores: SessionRecordStore[] = [];
     const factory = createClaudeSessionFactory({

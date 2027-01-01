@@ -22,6 +22,7 @@ a hosted Windows machine reads those programs from its system disk the first tim
 which took 1.2 to 2.4 s on a quiet disk and up to 54 s beside other programs' writes, against 0.2 to 1.2 s once they were read.
 Each case then keeps the 5 s default for the crew shell itself.
 
-`src/core/claude/claudeCrewLongCommand.integration.test.ts` opens a Claude crewmate session on Windows with the real client against a local stub API and runs a >12,000-character command that leaves a Node process running,
-plus a heredoc command that reads stdin.
+`src/core/claude/claudeCrewLongCommand.integration.test.ts` opens a Claude crewmate session on Windows with the real client (falling back to the SDK's bundled client) against a local stub API and runs a >12,000-character command on client 2.1.337+ (short fallback on older clients such as 2.1.234) that leaves a Node process running,
+a heredoc command that reads stdin,
+and a gateway-key case verifying `Bash` (and `Monitor` on 2.1.337+) commands drop gateway keys while chaining any existing user `CLAUDE_ENV_FILE`.
 It runs only on Windows, in the Windows check's tests job (`.github/windows-tests/claude-long-command.yml`), and its budget is 90 s per case.

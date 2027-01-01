@@ -25,6 +25,7 @@ import {
   type ThinkingLevel,
   type WritingModel,
 } from "../session/session";
+import { setVariable } from "../loopbackDirect";
 import type { SessionRecordStore } from "../storage/sessionRecordStore";
 import { accessForClient, type ClaudeAccessSettings, sessionPolicy } from "./claudeAccess";
 import { ClaudeBackgroundWork } from "./claudeBackgroundWork";
@@ -67,6 +68,7 @@ import {
   type HandedWindowsShellEnv,
   handedSettings,
   handedWindowsShellEnv,
+  windowsEnvValue,
 } from "./claudeSettingsFile";
 import { folderToRestore, lastRecordedFolder, shellFolderRestore } from "./claudeShellFolder";
 import { acquireSessionLease } from "./claudeStoreLease";
@@ -114,7 +116,7 @@ type Connection = {
   closedAt?: number;
   /** Resolves once the stream is over, the client has exited and the lease is back. */
   done: Promise<void>;
-  /** Hands this client's lease on the account's store back, and removes its settings file. */
+  /** Hands this client's lease on the account's store back, and removes its settings and Windows CLAUDE_ENV_FILE scripts. */
   release: () => void;
   costReports?: ClaudeCostSubscription;
   /** Watches the clients this attachment spawned, and whether the system refused to start one. */
@@ -938,13 +940,15 @@ export class ClaudeRollingSession extends ClaudeQueryCore<SessionEvent> implemen
       ) {
         shellEnvFile = await handedWindowsShellEnv({
           unsetGatewayKeys: Boolean(
-            options.env?.ANTHROPIC_AUTH_TOKEN ||
-              options.env?.ANTHROPIC_API_KEY ||
+            windowsEnvValue(options.env, "ANTHROPIC_AUTH_TOKEN") ||
+              windowsEnvValue(options.env, "ANTHROPIC_API_KEY") ||
               access?.organizationKeys?.length,
           ),
-          existingEnvFile: options.env?.CLAUDE_ENV_FILE,
+          existingEnvFile: windowsEnvValue(options.env, "CLAUDE_ENV_FILE"),
         });
-        options.env = { ...options.env, CLAUDE_ENV_FILE: shellEnvFile.file };
+        const nextEnv = { ...options.env };
+        setVariable(nextEnv, "CLAUDE_ENV_FILE", shellEnvFile.file, "win32");
+        options.env = nextEnv;
       }
       this.stillServing(mine);
       this.clientStarts(env, access);

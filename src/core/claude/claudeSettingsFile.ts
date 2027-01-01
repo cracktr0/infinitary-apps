@@ -51,6 +51,26 @@ function shellQuotePath(path: string): string {
 }
 
 /**
+ * Reads an environment variable case-insensitively on Windows using the same
+ * code-unit-first winner order as `buildWindowsEnvBlock` and Node's
+ * `child_process.spawn`, trimming blank values to `undefined`.
+ */
+export function windowsEnvValue(
+  env: NodeJS.ProcessEnv | undefined,
+  name: string,
+): string | undefined {
+  if (!env) return undefined;
+  const target = name.toUpperCase();
+  const winner = Object.entries(env)
+    .filter(
+      (pair): pair is [string, string] => pair[1] !== undefined && pair[0].toUpperCase() === target,
+    )
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))[0];
+  const trimmed = winner?.[1].trim();
+  return trimmed ? trimmed : undefined;
+}
+
+/**
  * Windows: non-container Claude coding sessions run without
  * `CLAUDE_CODE_SHELL_PREFIX` (issue 2715), so the client runs this app-owned
  * `CLAUDE_ENV_FILE` script before each shell command in the same shell without
