@@ -3,6 +3,7 @@ import { type Query, query as sdkQuery } from "@anthropic-ai/claude-agent-sdk";
 import { FULL_ACCESS } from "@shared/approvalMode";
 import { isProviderRefusal } from "@shared/plainProblem";
 import type { Reasoning } from "@shared/reasoning";
+import { setVariable } from "../loopbackDirect";
 import type { ServedInstructions, ServedState } from "../orchestrator/seat";
 import { TICK_PERIOD_MS } from "../orchestrator/ticker";
 import { fseventsdGeneration } from "../placed/fseventsdReading";
@@ -25,7 +26,6 @@ import {
   type ThinkingLevel,
   type WritingModel,
 } from "../session/session";
-import { setVariable } from "../loopbackDirect";
 import type { SessionRecordStore } from "../storage/sessionRecordStore";
 import { accessForClient, type ClaudeAccessSettings, sessionPolicy } from "./claudeAccess";
 import { ClaudeBackgroundWork } from "./claudeBackgroundWork";
